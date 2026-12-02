@@ -6,6 +6,7 @@ local number = require("@self/fields/number")
 local string = require("@self/fields/string")
 local table_ = require("@self/fields/table")
 local util = require("@self/util")
+local generic = require("@self/fields/generic")
 local boolean = require("@self/fields/boolean")
 local optionalTableWrapper = require("@self/fields/optionalTableWrapper")
 local signal = require("./Signal")
@@ -14,6 +15,7 @@ local replica = require("./Replica")
 type stringClassType = string.classType
 type numberClassType = number.classType
 type booleanClassType = boolean.classType
+type genericCalssType<T> = generic.classType<T>
 type optionalTableWrapperClassType<T, U> = optionalTableWrapper.classType<T, U>
 type optionalStringClassType = string.optionalClassType
 type optionalNumberClassType = number.optionalClassType
@@ -102,6 +104,8 @@ type function transformPlayerDataUDTF(write : type) : type
             return stringClassType
         elseif type:is("boolean") then
             return booleanClassType
+        elseif type:is("any") then
+            return genericCalssType(types.any)
         elseif type:is("table") then
             local indexer = type:readindexer()
             local optionalType = type:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
@@ -132,16 +136,18 @@ type function transformPlayerDataUDTF(write : type) : type
                         return optionalStringClassType
                     elseif rawType:is("boolean") then
                         return optionalBooleanClassType
+                    elseif rawType:is("any") then
+                        return genericCalssType(types.any)
                     elseif rawType:is("table") then
                         return optionalTableWrapperClassType(
                             rawType,
                             transformPlayerDataField(rawType)
                         )
                     else
-                        error(`Unsupported type {rawType}`)
+                        error(`Unsupported type {rawType}?`)
                     end
                 else
-                    error("Unsupported metatable type")
+                    error("No value found in wrapper")
                 end
             else
                 return transformPlayerDataUDTF(type)
@@ -231,11 +237,14 @@ end
 local module = {}
 
 local function transformPlayerDataField(value : rawDataWrapper<any> | any, key : any, parent : util.dataHandler?, replicaContext : util.replicaContext) : (any, util.rawDataWrapper<any>)
-        local rawDataWrapper : util.rawDataWrapper<any> = type(value) == "table" and value.__PDS_ID and value or {
-            value = type(value) == "table" and table.clone(value) or value,
-            __PDS_ID = HttpService:GenerateGUID(false),
-        }
+    local rawDataWrapper : util.rawDataWrapper<any> = type(value) == "table" and value.__PDS_ID and value or {
+        value = type(value) == "table" and table.clone(value) or value,
+        __PDS_ID = HttpService:GenerateGUID(false),
+    }
 
+    if rawDataWrapper.__PDS_OPTIONAL_TYPE == "any" then
+        return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
+    else
         if type(rawDataWrapper.value) == "number" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "number" then
             return rawDataWrapper.__PDS_OPTIONAL_TYPE == "number"
                 and number.newOptional(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper)
@@ -254,27 +263,28 @@ local function transformPlayerDataField(value : rawDataWrapper<any> | any, key :
         elseif type(rawDataWrapper.value) == "table" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
             local tableDataHandler : table_.classType<any, any, any>?
             local wrapperDataHandler : any?
-
+    
             if rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
                 tableDataHandler = rawDataWrapper.value and table_.new({}, transformPlayerDataField, replicaContext, key, parent, rawDataWrapper)
                 wrapperDataHandler = optionalTableWrapper.new(tableDataHandler, transformPlayerDataField :: any, replicaContext, key, parent, rawDataWrapper)
             else
                 tableDataHandler = table_.new({}, transformPlayerDataField, replicaContext, key, parent, rawDataWrapper :: util.rawDataWrapper<{[any] : any}>)
             end
-
+    
             if tableDataHandler then
                 for key, value in pairs(rawDataWrapper.value) do
                     local dataHandler, rawDataWrapperChild = transformPlayerDataField(value, key, tableDataHandler, replicaContext)
-
+    
                     tableDataHandler._table[key] = dataHandler
                     rawDataWrapper.value[key] = rawDataWrapperChild
                 end
             end
-
+    
             return wrapperDataHandler or tableDataHandler, rawDataWrapper
-        else
-            error(`Unsupported type {type(rawDataWrapper.value)}`)
         end
+    end
+
+    error(`Unsupported type {type(rawDataWrapper.value)}`)
 end
 
 local function transformPlayerData<T>(data : T, replicaContext : util.replicaContext, parent : any?) : transformPlayerDataUDTF<T>
@@ -291,6 +301,22 @@ local function transformPlayerData<T>(data : T, replicaContext : util.replicaCon
     return result :: transformPlayerDataUDTF<T>
 end
 
+local function deepCopy<T>(data : T) : T
+    assert(type(data) == "table", "expected a table type")
+
+    local result : {[any] : any} = {}
+
+    for key, value in pairs(data) do
+        if type(value) == "table" then
+            result[key] = deepCopy(value)
+        else
+            result[key] = value
+        end
+    end
+
+    return result :: T
+end
+
 local function reconcile(data : {[any] : any}, template : {[any] : any}, skipIndices : {any}?, dontWrap : boolean?) : {[any] : any}
     for key, value in pairs(template) do
         if not skipIndices or not table.find(skipIndices, key) then
@@ -298,7 +324,13 @@ local function reconcile(data : {[any] : any}, template : {[any] : any}, skipInd
                 local templateWrapper : rawDataWrapper<any>? = type(value) == "table" and value.__PDS_ID and value
                 local templateValue = if templateWrapper then templateWrapper.value else value
                 local dataWrapper : rawDataWrapper<any> = data[key] or {
-                    value = if type(templateValue) == "table" then {} else templateValue,
+                    value = if
+                                type(templateValue) == "table"
+                                and (not templateWrapper or templateWrapper.__PDS_OPTIONAL_TYPE ~= "any")
+                            then {}
+                            elseif type(templateValue) == "table"
+                            then deepCopy(templateValue)
+                            else templateValue,
                     __PDS_ID = HttpService:GenerateGUID(false),
                     __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil
                 }
@@ -307,8 +339,8 @@ local function reconcile(data : {[any] : any}, template : {[any] : any}, skipInd
                     dataWrapper.__PDS_OPTIONAL_TYPE = templateWrapper.__PDS_OPTIONAL_TYPE
                 end
 
-                if type(templateValue) == "table" and type(dataWrapper.value) == "table" then
-                    reconcile(dataWrapper.value, templateValue, nil, dontWrap)
+                if type(templateValue) == "table" and type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+                    reconcile(dataWrapper.value :: {[any] : any}, templateValue, nil, dontWrap)
                 end
 
                 data[key] = dataWrapper
@@ -346,7 +378,7 @@ local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : an
 
         data[key] = dataWrapper
 
-        if type(dataWrapper.value) == "table" then
+        if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
             wrapPlayerDataFields(dataWrapper.value, templateWrapperValue)
         end
     end
@@ -363,7 +395,7 @@ module.optional = function<T>(value : T) : util.rawDataWrapper<T, tagOf<T>>
 end
 
 module.emptyOptional = function<T>(
-    typeName : T & ("number" | "string" | "boolean" | "table")
+    typeName : T & ("number" | "string" | "boolean" | "table" | "any")
 ) : util.rawDataWrapper<nil, T>
     return {
         value = nil,
