@@ -24,6 +24,7 @@ export type dataHandler = {
     _replicaContext : replicaContext?,
     _replicaConnection : replica.replicaConnection?,
     _onPathChanged : (() -> ())?,
+    _onDestroyed : (() -> ())?,
 }
 
 module.destroyDataHandler = function(dataHandler : dataHandler, dontDestroyChildren : boolean?)
@@ -37,7 +38,13 @@ module.destroyDataHandler = function(dataHandler : dataHandler, dontDestroyChild
     then
         connection:Disconnect()
     end
-    
+
+    rawset(dataHandler :: any, "_replicaContext", nil)
+
+    if dataHandler._onDestroyed then
+        dataHandler._onDestroyed()
+    end
+
     if not dontDestroyChildren then
         local _, table_ = module.isTable(dataHandler)
         local tableClass : dataHandler? = rawget(dataHandler :: any, "_tableClass")
@@ -51,8 +58,6 @@ module.destroyDataHandler = function(dataHandler : dataHandler, dontDestroyChild
             module.destroyDataHandler(tableClass, true)
         end
     end
-    
-    rawset(dataHandler :: any, "_replicaContext", nil)
 end
 
 module.isTable = function(dataHandler : dataHandler) : (boolean, {[any] : any}?)

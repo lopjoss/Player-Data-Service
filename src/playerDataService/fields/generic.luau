@@ -12,6 +12,7 @@ type classContent<T> = {
     _key : any,
     _onPathChanged : (() -> ())?,
     _rawDataWrapper : util.rawDataWrapper<T>,
+    _onDestroyed : (() -> ())?,
 }
 type classMethods<T> = {
     Set : (self : classType<T>, value : T) -> (),
@@ -39,6 +40,12 @@ module.new = function<T>(
         _rawDataWrapper = rawDataWrapper,
     }
     local self = setmetatable(classContent, module) :: classType<T>
+
+    classContent._onDestroyed = function()
+        if self._onChangedSignal then
+            self._onChangedSignal:Destroy()
+        end
+    end
 
     if replicaContext.type == "client" then
         local function onPathChanged()
