@@ -8,7 +8,7 @@ type classContent<T> = {
     _onChangedSignal : signal.classType<T, T>?,
     _replicaContext : util.replicaContext?,
     _replicaConnection : replica.replicaConnection?,
-    _parent : {[any] : any}?,
+    _parent : util.dataHandler?,
     _key : any,
     _onPathChanged : (() -> ())?,
     _rawDataWrapper : util.rawDataWrapper<T>,
@@ -27,7 +27,7 @@ module.new = function<T>(
     value : T,
     replicaContext : util.replicaContext,
     key : any,
-    parent : {[any] : any}?,
+    parent : util.dataHandler?,
     rawDataWrapper : util.rawDataWrapper<T>
 ) : classType<T>
     local classContent : classContent<T> = {
@@ -48,8 +48,8 @@ module.new = function<T>(
 
             local path = util.solvePath(self)
     
-            self._replicaConnection = replicaContext.replica:OnSet(path, function(value, _, isDictOp : boolean?)
-                if not isDictOp then
+            self._replicaConnection = replicaContext.replica:OnSet(path, function(value, _, isTableSetOp : boolean?)
+                if not isTableSetOp then
                     self:Set(value)
                 end
             end)
@@ -57,7 +57,7 @@ module.new = function<T>(
 
         onPathChanged()
 
-        self._onPathChanged = onPathChanged
+        classContent._onPathChanged = onPathChanged
     end
 
     return self

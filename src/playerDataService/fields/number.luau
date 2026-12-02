@@ -2,26 +2,28 @@ local generic = require("./generic")
 local util = require("../util")
 
 type classContent = {}
-type classMethods = {
-    Increment : (self : classType, amount : number) -> (),
-    Decrement : (self : classType, amount : number) -> (),
+type classMethods<T> = {
+    Increment : (self : T, amount : number) -> (),
+    Decrement : (self : T, amount : number) -> (),
 }
-export type classType = generic.classType<number> & classContent & classMethods
+export type classType = generic.classType<number> & classContent & classMethods<classType>
+export type optionalClassType = generic.classType<number?> & classContent & classMethods<optionalClassType>
+
+local methods = setmetatable({}, generic) :: classMethods<classType>
+local optionalMethods = setmetatable({}, generic) :: classMethods<optionalClassType>
 
 local module = {}
-local methods = setmetatable({}, generic) :: classMethods
 module.__index = methods
 
-module.new = function(
-    value : number,
-    replicaContext : util.replicaContext,
-    key : any,
-    parent : {[any] : any}?,
-    rawDataWrapper : util.rawDataWrapper<number>
-) : classType
-    local self = generic.new<<number>>(value, replicaContext, key, parent, rawDataWrapper)
+local optional = {}
+optional.__index = optionalMethods
 
-    return setmetatable(self, module) :: any
+module.new = function(value : number, replicaContext : util.replicaContext, key : any, parent : util.dataHandler?, rawDataWrapper : util.rawDataWrapper<number>) : classType
+    return setmetatable(generic.new(value, replicaContext, key, parent, rawDataWrapper), module) :: any
+end
+
+module.newOptional = function(value : number?, replicaContext : util.replicaContext, key : any, parent : util.dataHandler?, rawDataWrapper : util.rawDataWrapper<number?>) : optionalClassType
+    return setmetatable(generic.new(value, replicaContext, key, parent, rawDataWrapper), optional) :: any
 end
 
 methods.Increment = function(self : classType, amount : number)
@@ -30,6 +32,26 @@ end
 
 methods.Decrement = function(self : classType, amount : number)
     self:Set(self.value - amount)
+end
+
+optionalMethods.Increment = function(self : optionalClassType, amount : number)
+    local value = self.value
+
+    if value ~= nil then
+        self:Set(value + amount)
+    else
+        error("Value is nil")
+    end
+end
+
+optionalMethods.Decrement = function(self : optionalClassType, amount : number)
+    local value = self.value
+
+    if value ~= nil then
+        self:Set(value - amount)
+    else
+        error("Value is nil")
+    end
 end
 
 return module

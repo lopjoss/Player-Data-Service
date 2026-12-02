@@ -2,20 +2,15 @@ local signal = require("../../Signal")
 local util = require("../util")
 local replica = require("../../Replica")
 
-type transform<T, U, V> = (
-    V,
-    replicaContext : util.replicaContext,
-    key : T,
-    parent : classType<T, U, V>?
-) -> (U, util.rawDataWrapper<{[T] : V}>)
+type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : classType<T, U, V>?, replicaContext : util.replicaContext) -> (U, util.rawDataWrapper<{[T] : V}>)
 type classContent<T, U, V> = {
     _table : {[T] : U},
     _onAddedSignal : signal.classType<U, T>?,
     _onRemovedSignal : signal.classType<U, T>?,
-    _transform : transform<T, U, V>,
+    _transformPlayerDataField : transformPlayerDataField<T, U, V>,
     _replicaContext : util.replicaContext?,
     _replicaConnection : replica.replicaConnection?,
-    _parent : any?,
+    _parent : util.dataHandler?,
     _key : any,
     _rawDataWrapper : util.rawDataWrapper<{[T] : V}>,
     _onPathChanged : (() -> ())?,
@@ -25,6 +20,7 @@ type classMethods<T, U, V> = {
     OnAdded : (self : classType<T, U, V>) -> signal.classType<U, T>,
     OnRemoved : (self : classType<T, U, V>) -> signal.classType<U, T>,
     Iterate : (self : classType<T, U, V>) -> () -> (T?, U),
+    SetSelf : (self : classType<T, U, V>, value : {[T] : V}) -> classType<T, U, V>,
 
     -- dictionary
     Set : (self : classType<T, U, V>, key : T, value : V) -> U,
@@ -52,15 +48,15 @@ end
 
 module.new = function<T, U, V>(
     table : {[T] : U},
-    transform : transform<T, U, V>,
+    transformPlayerDataField : transformPlayerDataField<T, U, V>,
     replicaContext : util.replicaContext,
     key : any,
-    parent : any?,
+    parent : util.dataHandler?,
     rawDataWrapper : util.rawDataWrapper<{[T] : V}>
 ) : classType<T, U, V>
     local classContent : classContent<T, U, V> = {
         _table = table,
-        _transform = transform,
+        _transformPlayerDataField = transformPlayerDataField,
         _replicaContext = replicaContext,
         _key = key,
         _parent = parent,
@@ -76,11 +72,11 @@ module.new = function<T, U, V>(
                 replicaConnection:Disconnect()
             end
 
-            self._replicaConnection = replicaContext.replica:OnChange(function(action, onChangedPath, value, key, isDictOp : boolean?)
-                if action == "Set" and isDictOp or action == "TableInsert" or action == "TableRemove" then
+            self._replicaConnection = replicaContext.replica:OnChange(function(action, onChangedPath, value, key, isTableSetOp : boolean?)
+                if action == "Set" and isTableSetOp or action == "TableInsert" or action == "TableRemove" then
                     local path = util.solvePath(self)
                 
-                    if action == "Set" and #path + 1 == #onChangedPath or #path == #onChangedPath then
+                    if #path + 1 == #onChangedPath or #path == #onChangedPath then
                         for i, key in ipairs(path) do
                             if key ~= onChangedPath[i] then
                                 return
@@ -92,12 +88,16 @@ module.new = function<T, U, V>(
                         elseif action == "TableRemove" then
                             self:Remove(key)
                         elseif action == "Set" then
-                            key = onChangedPath[#onChangedPath]
+                            if #path + 1 == #onChangedPath then
+                                key = onChangedPath[#onChangedPath]
 
-                            if value ~= nil then
-                                self:Set(key, value)
+                                if value ~= nil then
+                                    self:Set(key, value)
+                                else
+                                    self:Delete(key)
+                                end
                             else
-                                self:Delete(key)
+                                self:SetSelf(value)
                             end
                         end
                     end
@@ -152,40 +152,62 @@ methods.Iterate = function<T, U, V>(self : classType<T, U, V>) : () -> (T?, U)
     end
 end
 
+methods.SetSelf = function<T, U, V>(self : classType<T, U, V>, value : {[T] : V}?) : classType<T, U, V>
+    local replicaContext : util.replicaContext? = rawget(self :: any, "_replicaContext")
+
+    if replicaContext then
+        if value then
+            if self._table then
+                for key, dataHandler in pairs(self._table) do
+                    util.destroyDataHandler(dataHandler)
+    
+                    if self._onRemovedSignal then
+                        self._onRemovedSignal:Fire(dataHandler, key)
+                    end
+                end
+            end
+
+            local path = util.solvePath(self)
+            local dataHandlers : {[T] : U} = {}
+            local rawData : {[T] : util.rawDataWrapper<V>} = {}
+
+            for key, value in pairs(value) do
+                local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self, replicaContext)
+    
+                dataHandlers[key] = dataHandler
+                rawData[key] = rawDataWrapper
+            end
+
+            self._table = dataHandlers
+
+            if replicaContext.type == "server" then
+                replicaContext.replica:Set(path, rawData, true)
+            end
+                
+            for key, dataHandler in pairs(dataHandlers) do
+                if self._onAddedSignal then
+                    self._onAddedSignal:Fire(dataHandler, key)
+                end
+            end
+        end
+    end
+
+    return self
+end
+
 methods.Get = function<T, U, V>(self : classType<T, U, V>, key : T) : U
     return self._table[key]
 end
 
 -- dictionary methods
 
-local function destroyDataHandler(dataHandler : util.dataHandler)
-    local connection : replica.replicaConnection? = rawget(dataHandler :: any, "_replicaConnection")
-    local replicaContext : util.replicaContext? = rawget(dataHandler :: any, "_replicaContext")
-    
-    if 
-        replicaContext
-        and replicaContext.type == "client"
-        and connection
-    then
-        connection:Disconnect()
-    end
-
-    if util.isTable(dataHandler) then
-        for key, dataHandler : util.dataHandler in pairs((dataHandler :: classType<any, any, any>)._table) do
-            destroyDataHandler(dataHandler)
-        end
-    end
-    
-    rawset(dataHandler :: any, "_replicaContext", nil)
-end
-
 methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) : U
     local path, replicaContext = util.solvePath(self)
-    local transformed, rawDataWrapper = self._transform(value, replicaContext, key, self)
+    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self, replicaContext)
     local previousValue = self._table[key]
     local onAddedSignal : signal.classType<U, T>? = rawget(self :: any, "_onAddedSignal")
 
-    self._table[key] = transformed
+    self._table[key] = dataHandler
 
     if replicaContext.type == "server" then
         table.insert(path, key)
@@ -196,7 +218,7 @@ methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) :
     if previousValue ~= nil then
         local onRemovedSignal : signal.classType<U, T>? = rawget(self :: any, "_onRemovedSignal")
 
-        destroyDataHandler(previousValue)
+        util.destroyDataHandler(previousValue)
         
         if onRemovedSignal then
             onRemovedSignal:Fire(previousValue, key)
@@ -204,10 +226,10 @@ methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) :
     end
 
     if onAddedSignal then
-        onAddedSignal:Fire(transformed, key)
+        onAddedSignal:Fire(dataHandler, key)
     end
 
-    return transformed
+    return dataHandler
 end
 
 methods.Delete = function<T, U, V>(self : classType<T, U, V>, key : T) : U?
@@ -225,7 +247,7 @@ methods.Delete = function<T, U, V>(self : classType<T, U, V>, key : T) : U?
 
         self._table[key] = nil
 
-        destroyDataHandler(removed)
+        util.destroyDataHandler(removed)
 
         if onRemovedSignal then
             onRemovedSignal:Fire(removed, key)
@@ -238,17 +260,22 @@ end
 -- array methods
 
 methods._UpdateKeys = function<T, U, V>(self : classType<T, U, V>)
-    local function updatePath(dataHandler : util.dataHandler)
+    local function updatePath(dataHandler : util.dataHandler, key : any?)
+        if key then
+            rawset(dataHandler :: any, "_key", key)
+        end
+
         local replicaContext : util.replicaContext? = rawget(dataHandler :: any, "_replicaContext")
-        local onPathChanged : index<classContent<T, U, V>, "_onPathChanged"> = rawget(dataHandler :: any, "_onPathChanged")
 
         if replicaContext and replicaContext.type == "client" then
-            if onPathChanged then
-                onPathChanged()
+            if dataHandler._onPathChanged then
+                dataHandler._onPathChanged()
             end
 
-            if util.isTable(dataHandler) then
-                for key, dataHandler : util.dataHandler in pairs((dataHandler :: classType<any, any, any>)._table) do
+            local _, table_ = util.isTable(dataHandler)
+
+            if table_ then
+                for key, dataHandler : util.dataHandler in pairs(table_) do
                     updatePath(dataHandler)
                 end
             end
@@ -256,9 +283,13 @@ methods._UpdateKeys = function<T, U, V>(self : classType<T, U, V>)
     end
 
     for key, dataHandler : util.dataHandler in ipairs(self._table) do
-        rawset(dataHandler :: any, "_key", key)
+        local tableClass : util.dataHandler? = rawget(dataHandler :: any, "_tableClass")
 
-        updatePath(dataHandler)
+        if tableClass then
+            updatePath(tableClass, key)
+        end
+
+        updatePath(dataHandler, key)
     end
 end
 
@@ -270,8 +301,8 @@ methods.Insert = function<T, U, V>(self : classType<T, U, V>, value : V, positio
     position = position and (if position > #self._table then #self._table + 1
         elseif position <= 0 then 1 else position) or #self._table + 1
     
-    local transformed, rawDataWrapper = self._transform(value, replicaContext, position :: T, self)
-    table.insert(self._table, position, transformed)
+    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, position :: T, self, replicaContext)
+    table.insert(self._table, position, dataHandler)
     
     if replicaContext.type == "server" then
         replicaContext.replica:TableInsert(path, rawDataWrapper, position)
@@ -280,10 +311,10 @@ methods.Insert = function<T, U, V>(self : classType<T, U, V>, value : V, positio
     self:_UpdateKeys()
 
     if onAddedSignal then
-        onAddedSignal:Fire(transformed, position :: T)
+        onAddedSignal:Fire(dataHandler, position :: T)
     end
 
-    return transformed
+    return dataHandler
 end
 
 methods.Remove = function<T, U, V>(self : classType<T, U, V>, position : number?) : U?
@@ -301,7 +332,7 @@ methods.Remove = function<T, U, V>(self : classType<T, U, V>, position : number?
         end
         
         if removed ~= nil then        
-            destroyDataHandler(removed)
+            util.destroyDataHandler(removed)
 
             self:_UpdateKeys()
 
