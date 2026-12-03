@@ -4,7 +4,7 @@ local replica = require("../../Replica")
 
 type onChangedCallback<T> = (value : T, previousValue : T) -> ()
 type classContent<T> = {
-    value : T,
+    _value : T,
     _onChangedSignal : signal.classType<T, T>?,
     _replicaContext : util.replicaContext?,
     _replicaConnection : replica.replicaConnection?,
@@ -17,6 +17,7 @@ type classContent<T> = {
 type classMethods<T> = {
     Set : (self : classType<T>, value : T) -> (),
     OnChanged : (self : classType<T>) -> signal.classType<T, T>,
+    GetRawValue : (self : classType<T>) -> T,
 }
 export type classType<T> = classContent<T> & classMethods<T>
 
@@ -32,7 +33,7 @@ module.new = function<T>(
     rawDataWrapper : util.rawDataWrapper<T>
 ) : classType<T>
     local classContent : classContent<T> = {
-        value = value,
+        _value = value,
         _onChangedSignal = nil,
         _replicaContext = replicaContext,
         _key = key,
@@ -72,15 +73,15 @@ end
 
 methods.Set = function<T>(self : classType<T>, value : T)
     local path, replicaContext = util.solvePath(self)
-    local previousValue = self.value
+    local previousValue = self._value
 
-    self.value = value
+    self._value = value
     if replicaContext.type == "server" then
         replicaContext.replica:Set(path, value)
     end
 
     if self._onChangedSignal then
-        self._onChangedSignal:Fire(self.value, previousValue)
+        self._onChangedSignal:Fire(self._value, previousValue)
     end
 end
 
@@ -94,6 +95,10 @@ methods.OnChanged = function<T>(self : classType<T>) : signal.classType<T, T>
 
         return signal
     end
+end
+
+methods.GetRawValue = function<T>(self : classType<T>) : T
+    return self._value
 end
 
 return module

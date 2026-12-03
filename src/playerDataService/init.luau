@@ -49,16 +49,6 @@ type getEntrySignal = <T, U>(
 type function tableClassType(T : type, U : type, V : type, isArray : boolean) : type
     local result = types.newtable()
 
-    result:setproperty(types.singleton("_table"), types.newtable(nil, {
-        index = T,
-        readresult = U,
-        writeresult = U,
-    }))
-
-    result:setproperty(types.singleton("_rawDataWrapper"), rawDataWrapper(
-        types.newtable(nil, {index = T, readresult = V, writeresult = V}
-    )))
-
     local function addMethod(
         name : string,
         parameters : {type},
@@ -75,6 +65,8 @@ type function tableClassType(T : type, U : type, V : type, isArray : boolean) : 
     addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(T), U}})})
     result:setproperty(types.singleton("OnAdded"), getEntrySignal)
     result:setproperty(types.singleton("OnRemoved"), getEntrySignal)
+
+    addMethod("GetRawValue", {result}, {types.newtable(nil, {index = T, readresult = V, writeresult = V})})
 
     if isArray then
         addMethod("Insert", {result, V, types.optional(types.number)}, {U})
@@ -150,7 +142,11 @@ type function transformPlayerDataUDTF(write : type) : type
                     error("No value found in wrapper")
                 end
             else
-                return transformPlayerDataUDTF(type)
+                local self = types.newtable()
+
+                self:setproperty(types.singleton("GetRawValue"), types.newfunction({head = {self}}, {head = {type}}))
+
+                return types.intersectionof(self, transformPlayerDataUDTF(type))
             end
         else
             error(`Unsupported type {type}`)

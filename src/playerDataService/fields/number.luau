@@ -27,15 +27,15 @@ module.newOptional = function(value : number?, replicaContext : util.replicaCont
 end
 
 methods.Increment = function(self : classType, amount : number)
-    self:Set(self.value + amount)
+    self:Set(self._value + amount)
 end
 
 methods.Decrement = function(self : classType, amount : number)
-    self:Set(self.value - amount)
+    self:Set(self._value - amount)
 end
 
 optionalMethods.Increment = function(self : optionalClassType, amount : number)
-    local value = self.value
+    local value = self._value
 
     if value ~= nil then
         self:Set(value + amount)
@@ -45,7 +45,7 @@ optionalMethods.Increment = function(self : optionalClassType, amount : number)
 end
 
 optionalMethods.Decrement = function(self : optionalClassType, amount : number)
-    local value = self.value
+    local value = self._value
 
     if value ~= nil then
         self:Set(value - amount)

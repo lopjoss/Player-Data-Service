@@ -26,11 +26,11 @@ module.newOptional = function(value : boolean?, replicaContext : util.replicaCon
 end
 
 methods.Toggle = function(self : classType)
-    self:Set(not self.value)
+    self:Set(not self._value)
 end
 
 optionalMethods.Toggle = function(self : optionalClassType)
-    self:Set(not self.value)
+    self:Set(not self._value)
 end
 
 return module

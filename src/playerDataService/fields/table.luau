@@ -22,6 +22,7 @@ type classMethods<T, U, V> = {
     OnRemoved : (self : classType<T, U, V>) -> signal.classType<U, T>,
     Iterate : (self : classType<T, U, V>) -> () -> (T?, U),
     SetSelf : (self : classType<T, U, V>, value : {[T] : V}) -> classType<T, U, V>,
+    GetRawValue : (self : classType<T, U, V>) -> {[T] : V},
 
     -- dictionary
     Set : (self : classType<T, U, V>, key : T, value : V) -> U,
@@ -208,6 +209,24 @@ end
 
 methods.Get = function<T, U, V>(self : classType<T, U, V>, key : T) : U
     return self._table[key]
+end
+
+methods.GetRawValue = function<T, U, V>(self : classType<T, U, V>) : {[T] : V}
+    local function unwrap(rawDataWrapper : util.rawDataWrapper<{[any] : any}>) : {[any] : any}
+        local unwrapped : {[any] : any} = {}
+
+        for key, dataWrapper : util.rawDataWrapper<V> in pairs(rawDataWrapper.value) do
+            if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+                unwrapped[key] = unwrap(dataWrapper)
+            else
+                unwrapped[key] = dataWrapper.value
+            end
+        end
+
+        return unwrapped
+    end
+
+    return unwrap(self._rawDataWrapper)
 end
 
 -- dictionary methods
