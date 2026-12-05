@@ -720,7 +720,7 @@ module.init = function<T>(
             playerData = transformPlayerData(replica.Data :: T, util.createReplicaContext(replica))
 
             for _, v in ipairs(threads) do
-                coroutine.resume(v, playerData)
+                task.spawn(v, playerData)
             end
         end)
 
