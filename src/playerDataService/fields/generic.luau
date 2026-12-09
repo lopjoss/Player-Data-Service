@@ -13,6 +13,8 @@ type classContent<T> = {
     _onPathChanged : (() -> ())?,
     _rawDataWrapper : util.rawDataWrapper<T>,
     _onDestroyed : (() -> ())?,
+    _onSet : ((value : T) -> ())?,
+    _onDestroyedInheritor : (() -> ())?
 }
 type classMethods<T> = {
     Set : (self : classType<T>, value : T) -> (),
@@ -30,7 +32,8 @@ module.new = function<T>(
     replicaContext : util.replicaContext,
     key : any,
     parent : util.dataHandler?,
-    rawDataWrapper : util.rawDataWrapper<T>
+    rawDataWrapper : util.rawDataWrapper<T>,
+    onSet : ((value : T) -> ())?
 ) : classType<T>
     local classContent : classContent<T> = {
         _value = value,
@@ -39,12 +42,17 @@ module.new = function<T>(
         _key = key,
         _parent = parent,
         _rawDataWrapper = rawDataWrapper,
+        _onSet = onSet,
     }
     local self = setmetatable(classContent, module) :: classType<T>
 
     classContent._onDestroyed = function()
         if self._onChangedSignal then
             self._onChangedSignal:Destroy()
+        end
+
+        if self._onDestroyedInheritor then
+            self._onDestroyedInheritor()
         end
     end
 
@@ -78,6 +86,10 @@ methods.Set = function<T>(self : classType<T>, value : T)
     self._value = value
     if replicaContext.type == "server" then
         replicaContext.replica:Set(path, value)
+    end
+
+    if self._onSet then
+        self._onSet(value)
     end
 
     if self._onChangedSignal then

@@ -169,13 +169,15 @@ methods.SetSelf = function<T, U, V>(self : classType<T, U, V>, value : {[T] : V}
 
     if replicaContext then
         if value then
+            local onRemovedSignal : signal.classType<U, T>? = rawget(self :: any, "_onRemovedSignal")
+            local onAddedSignal : signal.classType<U, T>? = rawget(self :: any, "_onAddedSignal")
+            local removed : {[T] : U} = {}
+
             if self._table then
                 for key, dataHandler in pairs(self._table) do
                     util.destroyDataHandler(dataHandler)
     
-                    if self._onRemovedSignal then
-                        self._onRemovedSignal:Fire(dataHandler, key)
-                    end
+                    removed[key] = dataHandler
                 end
             end
 
@@ -195,10 +197,16 @@ methods.SetSelf = function<T, U, V>(self : classType<T, U, V>, value : {[T] : V}
             if replicaContext.type == "server" then
                 replicaContext.replica:Set(path, rawData, true)
             end
+
+            if onRemovedSignal then
+                for key, dataHandler in pairs(removed) do
+                    onRemovedSignal:Fire(dataHandler, key)
+                end
+            end
                 
-            for key, dataHandler in pairs(dataHandlers) do
-                if self._onAddedSignal then
-                    self._onAddedSignal:Fire(dataHandler, key)
+            if onAddedSignal then
+                for key, dataHandler in pairs(dataHandlers) do
+                    onAddedSignal:Fire(dataHandler, key)
                 end
             end
         end
@@ -232,9 +240,14 @@ end
 -- dictionary methods
 
 methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) : U
+    local previousValue = self._table[key]
+    
+    if previousValue ~= nil then
+        util.destroyDataHandler(previousValue)
+    end
+    
     local path, replicaContext = util.solvePath(self)
     local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self, replicaContext)
-    local previousValue = self._table[key]
     local onAddedSignal : signal.classType<U, T>? = rawget(self :: any, "_onAddedSignal")
 
     self._table[key] = dataHandler
@@ -247,8 +260,6 @@ methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) :
 
     if previousValue ~= nil then
         local onRemovedSignal : signal.classType<U, T>? = rawget(self :: any, "_onRemovedSignal")
-
-        util.destroyDataHandler(previousValue)
         
         if onRemovedSignal then
             onRemovedSignal:Fire(previousValue, key)

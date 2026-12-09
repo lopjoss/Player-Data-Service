@@ -8,14 +8,18 @@ export type rawDataWrapper<T, U = string?> = {
     read value : T,
     __PDS_ID : string,
     __PDS_OPTIONAL_TYPE : U,
+    __PDS_FAILED_LD_WRITE : boolean?,
 }
 export type replicaContext = {
     type : "server",
     replica : replica.replicaServer,
     player : Player,
+    leaderboardsReplica : replica.replicaServer,
 } | {
     type : "client",
     replica : replica.replicaClient,
+    player : Player,
+    leaderboardsReplica : replica.replicaClient,
 }
 export type dataHandler = {
     _parent : dataHandler?,
@@ -72,10 +76,14 @@ module.isTable = function(dataHandler : dataHandler) : (boolean, {[any] : any}?)
     end
 end
 
-module.createReplicaContext = function(replica : replica.replicaClient | replica.replicaServer, player : Player?) : replicaContext
+module.createReplicaContext = function(
+    replica : replica.replicaClient | replica.replicaServer,
+    leaderboardsReplica : replica.replicaClient | replica.replicaServer,
+    player : Player
+) : replicaContext
     return if RunService:IsServer()
-        then player and {type = "server", replica = replica :: replica.replicaServer, player = player} or error("No player received")
-        else {type = "client", replica = replica :: replica.replicaClient}
+        then {type = "server", replica = replica, leaderboardsReplica = leaderboardsReplica, player = player}
+        else {type = "client", replica = replica, leaderboardsReplica = leaderboardsReplica, player = player}
 end
 
 module.solvePath = function(dataHandler : dataHandler, useTableIds : boolean?) : ({any}, replicaContext)

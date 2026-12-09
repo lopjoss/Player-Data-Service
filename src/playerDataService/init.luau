@@ -22,6 +22,7 @@ type optionalNumberClassType = number.optionalClassType
 type optionalBooleanClassType = boolean.optionalClassType
 
 type rawDataWrapper<T, U = string?> = util.rawDataWrapper<T, U>
+type leaderboardWrapper<T> = number.leaderboardWrapper<T>
 
 type schedulerOp = {
     method : string,
@@ -167,67 +168,80 @@ type function tagOf(type : type) : type
 end
 
 export type function processSchema(write : type) : type
-	assert(write:is("table"), "expected a table type")
+	local function imp(write : type, indexedTableOnPath : boolean?) : type
+        assert(write:is("table"), "expected a table type")
 
-    local function getProcessedOptional(type : type) : type?
-        if type:is("union") then
-            local components = type:components()
+        local function getProcessedType(type : type) : type?
+            local processedType : type?
+            local typeIsNumber = type:is("number")
 
-            if #components == 2 and components[#components]:is("nil") then
-                local inner = components[1]
+            if type:is("union") then
+                local components = type:components()
 
-                if inner:is("table") then
-                    local indexer = inner:readindexer()
+                if #components == 2 and components[#components]:is("nil") then
+                    local inner = components[1]
 
-                    if indexer and indexer.result and indexer.result:is("union") then
-                        local components = indexer.result:components()
+                    if inner:is("table") then
+                        local indexer = inner:readindexer()
 
-                        if #components == 2 and components[#components]:is("nil") then
-                            error("Cannot make the value of an indexed table optional")
+                        if indexer and indexer.result and indexer.result:is("union") then
+                            local components = indexer.result:components()
+
+                            if #components == 2 and components[#components]:is("nil") then
+                                error("Cannot make the value of an indexed table optional")
+                            end
                         end
+
+                        inner = imp(inner, indexedTableOnPath)
                     end
 
-                    inner = processSchema(inner)
+                    typeIsNumber = inner:is("number")
+                    processedType = types.unionof(
+                        rawDataWrapper(inner, tagOf(inner)),
+                        rawDataWrapper(types.singleton(nil), tagOf(inner))
+                    )
+                else
+                    error("Unions are not supported")
                 end
+            end
 
-                return types.unionof(
-                    rawDataWrapper(inner, tagOf(inner)),
-                    rawDataWrapper(types.singleton(nil), tagOf(inner))
-                )
-            else
-                error("Unions are not supported")
+            return typeIsNumber and not indexedTableOnPath and types.unionof(
+                processedType or type,
+                leaderboardWrapper(processedType or type)
+            ) or processedType or nil
+        end
+
+        local indexer = write:readindexer()
+
+        if indexer then
+            indexedTableOnPath = true
+
+            local processedType = getProcessedType(indexer.result)
+
+            if processedType then
+                write:setindexer(indexer.index, processedType)
+            elseif indexer.result:is("table") then
+                write:setindexer(indexer.index, imp(indexer.result, indexedTableOnPath))
             end
         end
 
-        return nil
-    end
+        for key, value in pairs(write:properties()) do
+            if value.read then
+                local processedType = getProcessedType(value.read)
 
-    local indexer = write:readindexer()
-
-    if indexer then
-        local processed = getProcessedOptional(indexer.result)
-
-        if processed then
-            write:setindexer(indexer.index, processed)
-        elseif indexer.result:is("table") then
-            write:setindexer(indexer.index, processSchema(indexer.result))
-        end
-    end
-
-    for key, value in pairs(write:properties()) do
-        if value.read then
-            local processed = getProcessedOptional(value.read)
-
-            if processed then
-                write:setproperty(key, nil)
-                write:setreadproperty(key, processed)
-            elseif value.read:is("table") then
-                write:setproperty(key, processSchema(value.read))
+                if processedType then
+                    write:setproperty(key, nil)
+                    write:setreadproperty(key, processedType)
+                elseif value.read:is("table") then
+                    write:setproperty(key, imp(value.read, indexedTableOnPath))
+                end
             end
         end
+
+        return write
     end
 
-    return write
+    return imp(write)
 end
 
 local module = {}
@@ -400,11 +414,21 @@ module.emptyOptional = function<T>(
     }
 end
 
+module.leaderboard = function<T>(value : T, storeName : string) : leaderboardWrapper<T>
+    return {
+        value = value,
+        __PDS_ODS_NAME = storeName,
+    }
+end
+
 module.init = function<T>(
     dataTemplate : T,
-    storeName : string?,
-    useMock : boolean?,
-    dontReconcile : boolean?
+    configs : {
+        storeName : string?,
+        useMock : boolean?,
+        dontReconcile : boolean?,
+        leaderboardsSyncInterval : number?,
+    }?
 ) : {
     server : {
         getPlayerDataAsync : (Player) -> transformPlayerDataUDTF<T>?,
@@ -412,11 +436,13 @@ module.init = function<T>(
         destroyScheduler : (schedulerId : string, player : Player?) -> (),
         optional : typeof(module.optional),
         emptyOptional : typeof(module.emptyOptional),
+        onLeaderboardsSync : typeof(number.onLeaderboardsSync),
     },
     client : {
         getPlayerDataAsync : () -> transformPlayerDataUDTF<T>,
         optional : typeof(module.optional),
         emptyOptional : typeof(module.emptyOptional),
+        onLeaderboardsSync : typeof(number.onLeaderboardsSync),
     },
 }
     if RunService:IsServer() then
@@ -427,12 +453,20 @@ module.init = function<T>(
             data = dataTemplate,
             schedulers = {}
         }
-        local playerDataToken = replicaServer.Token("PlayerData")
-        local playerStore = profileStore.New(storeName or "PlayerStore", wrappedStoreData)
+        local playerDataToken = replicaServer.Token("playerData")
+        local playerStore = profileStore.New(configs and configs.storeName or "PlayerStore", wrappedStoreData)
         local profiles : {[Player] : profileStore.Profile<storeDataWrapper<T>>} = {}
         local playerData : {[Player] : transformPlayerDataUDTF<T>} = {}
         local pendingRequests : {[Player] : {thread}} = {}
         local replicas : {[Player] : replica.replicaServer} = {}
+        local leaderboardsReplica = replicaServer.New({
+            data = {},
+            Token = replicaServer.Token("leaderboards") :: any,
+        })
+
+        number.useMock = configs and configs.useMock or false
+        number.processDataTemplate(dataTemplate, leaderboardsReplica)
+        task.spawn(number.syncLeaderboards, configs and configs.leaderboardsSyncInterval or 60, leaderboardsReplica)
 
         local function destroyScheduler(schedulerId : string, player : Player?)
             local function destroy(profile : profileStore.Profile<storeDataWrapper<T>>?)
@@ -592,7 +626,7 @@ module.init = function<T>(
 
         local function initPlayer(player : Player)
             if replicaServer then
-                local profile = (useMock and playerStore.Mock or playerStore):StartSessionAsync(`{player.UserId}`, {
+                local profile = (configs and configs.useMock and playerStore.Mock or playerStore):StartSessionAsync(`{player.UserId}`, {
                     Cancel = function()
                         return player.Parent ~= Players
                     end,
@@ -608,7 +642,7 @@ module.init = function<T>(
                     
                     wrapPlayerDataFields(profile.Data.data, wrappedStoreData.data)
 
-                    if not dontReconcile then
+                    if not configs or not configs.dontReconcile then
                         reconcile(profile.Data :: any, wrappedStoreData :: any, {"data"}, true)
                         reconcile(profile.Data.data, wrappedStoreData.data)
                     end
@@ -616,6 +650,8 @@ module.init = function<T>(
                     profile.OnSessionEnd:Connect(function()
                         playerData[player] = nil
                         profiles[player] = nil
+
+                        leaderboardsReplica:Unsubscribe(player)
 
                         if thread then
                             task.spawn(thread)
@@ -658,8 +694,9 @@ module.init = function<T>(
                             })
 
                             replica:Subscribe(player)
+                            leaderboardsReplica:Subscribe(player)
     
-                            data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, player))
+                            data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, leaderboardsReplica, player))
     
                             playerData[player] = data
                             replicas[player] = replica
@@ -706,21 +743,56 @@ module.init = function<T>(
                 destroyScheduler = destroyScheduler,
                 optional = module.optional,
                 emptyOptional = module.emptyOptional,
+                onLeaderboardsSync = number.onLeaderboardsSync,
             },
             client = nil :: any,
         }
     else
+        local function processDataTemplate(data : {[any] : any})
+            for key, value in pairs(data) do
+                local leaderboardWrapper : leaderboardWrapper<any>? = type(value) == "table" and value.__PDS_ODS_NAME and value
+                value = leaderboardWrapper and leaderboardWrapper.value or value
+
+                if leaderboardWrapper then
+                    data[key] = leaderboardWrapper.value
+                end
+
+                if type(value) == "table" then
+                    processDataTemplate(value)
+                end
+            end
+        end
+
+        processDataTemplate(dataTemplate)
+
         local replicaClient = replica.client()
         local playerData : transformPlayerDataUDTF<T>?
-        local threads : {thread} = {}
+        local leaderboardsReplica : replica.replicaClient?
+        local waitingOnPlayerData : {thread} = {}
+        local waitingOnLeaderboardsReplica : {thread} = {}
 
         replicaClient.RequestData()
 
-        replicaClient.OnNew("PlayerData", function(replica)
-            playerData = transformPlayerData(replica.Data :: T, util.createReplicaContext(replica))
+        replicaClient.OnNew("playerData", function(replica)
+            if not leaderboardsReplica then
+                table.insert(waitingOnLeaderboardsReplica, coroutine.running())
 
-            for _, v in ipairs(threads) do
+                leaderboardsReplica = coroutine.yield<<(), (replica.replicaClient)>>()
+            end
+
+            playerData = transformPlayerData(replica.Data :: T, util.createReplicaContext(replica, leaderboardsReplica :: replica.replicaClient, Players.LocalPlayer))
+
+            for _, v in ipairs(waitingOnPlayerData) do
                 task.spawn(v, playerData)
+            end
+        end)
+        replicaClient.OnNew("leaderboards", function(replica)
+            leaderboardsReplica = replica
+
+            number.initClientLeaderboardsSyncListener(replica)
+
+            for _, v in ipairs(waitingOnLeaderboardsReplica) do
+                task.spawn(v, replica)
             end
         end)
 
@@ -728,7 +800,7 @@ module.init = function<T>(
             if playerData then
                 return playerData
             else
-                table.insert(threads, coroutine.running())
+                table.insert(waitingOnPlayerData, coroutine.running())
 
                 return coroutine.yield<<(), (transformPlayerDataUDTF<T>)>>()
             end
@@ -740,6 +812,7 @@ module.init = function<T>(
                 getPlayerDataAsync = getPlayerDataAsync,
                 optional = module.optional,
                 emptyOptional = module.emptyOptional,
+                onLeaderboardsSync = number.onLeaderboardsSync,
             },
         }
     end
