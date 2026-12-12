@@ -72,7 +72,7 @@ type function tableClassType(T : type, U : type, V : type, isArray : boolean) : 
     if isArray then
         addMethod("Insert", {result, V, types.optional(types.number)}, {U})
         addMethod("Remove", {result, types.optional(types.number)}, {types.optional(U)})
-        addMethod("Find", {result, U, types.optional(types.number)}, {types.optional(types.number)})
+        addMethod("Find", {result, types.unionof(U, V), types.optional(types.number)}, {types.optional(types.number)})
     else
         addMethod("Set", {result, T, V}, {U})
         addMethod("Delete", {result, T}, {types.optional(U)})

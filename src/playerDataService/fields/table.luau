@@ -32,7 +32,7 @@ type classMethods<T, U, V> = {
     _UpdateKeys : (self : classType<T, U, V>) -> (),
     Insert : (self : classType<T, U, V>, value : V, position : number?) -> U,
     Remove : (self : classType<T, U, V>, position : number?) -> U?,
-    Find : (self : classType<T, U, V>, needle : U, init : number?) -> number?
+    Find : (self : classType<T, U, V>, needle : U | V, init : number?) -> number?
 }
 export type classType<T, U, V> = classContent<T, U, V> & classMethods<T, U, V>
 
@@ -390,8 +390,11 @@ methods.Remove = function<T, U, V>(self : classType<T, U, V>, position : number?
     return nil
 end
 
-methods.Find = function<T, U, V>(self : classType<T, U, V>, needle : U, init : number?) : number?
-    return table.find(self._table, needle, init)
+methods.Find = function<T, U, V>(self : classType<T, U, V>, needle : U | V, init : number?) : number?
+    local index = table.find(self._table, needle, init)
+    local rawDataIndex = not index and table.find(self._rawDataWrapper.value, needle, init)
+
+    return index or rawDataIndex or nil
 end
 
 return module

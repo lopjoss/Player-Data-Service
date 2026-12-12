@@ -352,9 +352,9 @@ Inserts the value and returns its new handler. Omit the position to append. A su
 Removes the entry and returns its former handler, or `nil` if the array is empty. Omit the position to remove the last entry. A supplied position is clamped between 1 and the array length.
 
 </details>
-<details><summary><code>Find(handler, init?): number?</code></summary>
+<details><summary><code>Find(handler | value, init?): number?</code></summary>
 
-Returns the index of the given entry handler, or `nil` if it is absent. Pass `init` to start the search at a specific index. To search by value, compare `GetRawValue()` on entries returned by `Iterate()`.
+Returns the first matching index, or `nil` if no match is found. For non-table entries, pass the raw value or its handler. For table entries, pass the entry's handler. Use `init` to start the search at a specific index.
 
 </details>
 
