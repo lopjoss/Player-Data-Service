@@ -44,9 +44,7 @@ type storeDataWrapper<T> = {
     schedulers : {[string] : scheduler},
 }
 
-type getEntrySignal = <T, U>(
-    self : {_table : {[T] : U}}
-) -> signal.classType<U, T>
+type signalClassType<T, U> = signal.classType<T, U>
 type function tableClassType(T : type, U : type, V : type, isArray : boolean) : type
     local result = types.newtable()
 
@@ -64,9 +62,8 @@ type function tableClassType(T : type, U : type, V : type, isArray : boolean) : 
     addMethod("Get", {result, T}, {U})
     addMethod("SetSelf", {result, types.newtable(nil, {index = T, readresult = V, writeresult = V})}, {result})
     addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(T), U}})})
-    result:setproperty(types.singleton("OnAdded"), getEntrySignal)
-    result:setproperty(types.singleton("OnRemoved"), getEntrySignal)
-
+    addMethod("OnAdded", {result}, {signalClassType(U, T)})
+    addMethod("OnRemoved", {result}, {signalClassType(U, T)})
     addMethod("GetRawValue", {result}, {types.newtable(nil, {index = T, readresult = V, writeresult = V})})
 
     if isArray then
