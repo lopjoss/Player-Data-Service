@@ -4,6 +4,6 @@ playerData.pets:OnAdded():Connect(function(pet)
     print("PET ADDED:", pet)
 
     pet.mutations:OnAdded():Connect(function(mutation)
-        print(`{pet.name.value} GOT A MUTATION: {mutation.value}`)
+        print(`{pet.name:GetRawValue()} GOT A MUTATION: {mutation:GetRawValue()}`)
     end)
 end)
