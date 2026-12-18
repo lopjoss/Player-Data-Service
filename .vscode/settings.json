@@ -1,0 +1,5 @@
+{
+    "luau-lsp.fflags.override": {
+        "LuauTarjanChildLimit": "100000"
+    }
+}

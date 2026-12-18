@@ -66,6 +66,16 @@ data.coins:OnChanged():Connect(function(newValue, oldValue)
 end)
 ```
 
+### **⚠️ WARNING ⚠️**
+
+This library is quite complex for Luau's type checker, so to avoid error types I recommend increasing luau's type complexity limit by adding this to your VSCode settings.json:
+
+```json
+"luau-lsp.fflags.override": {
+    "LuauTarjanChildLimit": "100000"
+}
+```
+
 ## APIs
 
 ### Service API
