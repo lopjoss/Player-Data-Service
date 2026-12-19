@@ -45,7 +45,7 @@ type storeDataWrapper<T> = {
 }
 
 type signalClassType<T, U> = signal.classType<T, U>
-type function tableClassType(T : type, U : type, V : type, isArray : boolean) : type
+type function tableClassType(key : type, value : type, isArray : boolean) : type
     local result = types.newtable()
 
     local function addMethod(
@@ -58,98 +58,141 @@ type function tableClassType(T : type, U : type, V : type, isArray : boolean) : 
             {head = returns}
         ))
     end
+
+    local transformed = transformPlayerDataField(value)
+    local unwrapped = value:is("table") and unwrap(value) or value
     
-    addMethod("Get", {result, T}, {U})
-    addMethod("SetSelf", {result, types.newtable(nil, {index = T, readresult = V, writeresult = V})}, {result})
-    addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(T), U}})})
-    addMethod("OnAdded", {result}, {signalClassType(U, T)})
-    addMethod("OnRemoved", {result}, {signalClassType(U, T)})
-    addMethod("GetRawValue", {result}, {types.newtable(nil, {index = T, readresult = V, writeresult = V})})
+    addMethod("Get", {result, key}, {transformed})
+    addMethod("SetSelf", {result, types.newtable(nil, {index = key, readresult = value, writeresult = value})}, {result})
+    addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(key), transformed}})})
+    addMethod("OnAdded", {result}, {signalClassType(transformed, key)})
+    addMethod("OnRemoved", {result}, {signalClassType(transformed, key)})
+    addMethod("GetRawValue", {result}, {types.newtable(nil, {index = key, readresult = unwrapped, writeresult = unwrapped})})
 
     if isArray then
-        addMethod("Insert", {result, V, types.optional(types.number)}, {U})
-        addMethod("Remove", {result, types.optional(types.number)}, {types.optional(U)})
-        addMethod("Find", {result, types.unionof(U, V), types.optional(types.number)}, {types.optional(types.number)})
+        addMethod("Insert", {result, value, types.optional(types.number)}, {transformed})
+        addMethod("Remove", {result, types.optional(types.number)}, {types.optional(transformed)})
+        addMethod("Find", {result, types.unionof(transformed, value), types.optional(types.number)}, {types.optional(types.number)})
     else
-        addMethod("Set", {result, T, V}, {U})
-        addMethod("Delete", {result, T}, {types.optional(U)})
+        addMethod("Set", {result, key, value}, {transformed})
+        addMethod("Delete", {result, key}, {types.optional(transformed)})
     end
 
     return result
+end
+
+type function unwrap(type : type) : type
+    local write = types.copy(type)
+
+    local function getUnwrapped(value : type) : type
+        if value:is("union") then
+            value = value:components()[1]
+        end
+
+        if value:is("table") then
+            local isOptional = value:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+            value = value:readproperty(types.singleton("__PDS_ID"))
+                and value:readproperty(types.singleton("value")) :: type
+                or value
+
+            if value:is("table") then
+                value = unwrap(value)
+            end
+
+            return isOptional and types.optional(value) or value
+        else
+            return value
+        end
+    end
+
+    local indexer = write:readindexer()
+
+    if indexer then
+        write:setindexer(indexer.index, getUnwrapped(indexer.result))
+    end
+
+    for key, value in pairs(write:properties()) do
+        if value.read then
+            write:setproperty(key, getUnwrapped(value.read))
+        end
+    end
+
+    return write
+end
+
+type function transformPlayerDataField(type : type) : type
+    if type:is("union") then
+        type = type:components()[1]
+    end
+
+    if type:is("number") then
+        return numberClassType
+    elseif type:is("string") then
+        return stringClassType
+    elseif type:is("boolean") then
+        return booleanClassType
+    elseif type:is("any") then
+        return genericCalssType(types.any)
+    elseif type:is("table") then
+        local indexer = type:readindexer()
+        local optionalType = type:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+
+        if indexer then
+            if indexer.index:is("number") then
+                return tableClassType(
+                    types.number,
+                    indexer.result,
+                    true
+                )
+            else
+                return tableClassType(
+                    indexer.index,
+                    indexer.result,
+                    false
+                )
+            end
+        elseif optionalType then
+            local rawType = type:readproperty(types.singleton("value"))
+
+            if rawType then
+                if rawType:is("number") then
+                    return optionalNumberClassType
+                elseif rawType:is("string") then
+                    return optionalStringClassType
+                elseif rawType:is("boolean") then
+                    return optionalBooleanClassType
+                elseif rawType:is("any") then
+                    return genericCalssType(types.any)
+                elseif rawType:is("table") then
+                    return optionalTableWrapperClassType(
+                        rawType,
+                        transformPlayerDataField(rawType)
+                    )
+                else
+                    error(`Unsupported type {rawType}?`)
+                end
+            else
+                error("No value found in wrapper")
+            end
+        else
+            local self = types.newtable()
+
+            self:setproperty(
+                types.singleton("GetRawValue"),
+                types.newfunction({head = {self}}, {head = {unwrap(type)}})
+            )
+
+            return types.intersectionof(self, transformPlayerDataUDTF(type))
+        end
+    else
+        error(`Unsupported type {type}`)
+    end
 end
 
 type function transformPlayerDataUDTF(write : type) : type
 	assert(write:is("table"), "expected a table type")
 
     write = types.copy(write)
-
-    local function transformPlayerDataField(type : type) : type
-        if type:is("union") then
-            type = type:components()[1]
-        end
-
-        if type:is("number") then
-            return numberClassType
-        elseif type:is("string") then
-            return stringClassType
-        elseif type:is("boolean") then
-            return booleanClassType
-        elseif type:is("any") then
-            return genericCalssType(types.any)
-        elseif type:is("table") then
-            local indexer = type:readindexer()
-            local optionalType = type:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
-
-            if indexer then
-                if indexer.index:is("number") then
-                    return tableClassType(
-                        types.number,
-                        transformPlayerDataField(indexer.result),
-                        indexer.result,
-                        true
-                    )
-                else
-                    return tableClassType(
-                        indexer.index,
-                        transformPlayerDataField(indexer.result),
-                        indexer.result,
-                        false
-                    )
-                end
-            elseif optionalType then
-                local rawType = type:readproperty(types.singleton("value"))
-
-                if rawType then
-                    if rawType:is("number") then
-                        return optionalNumberClassType
-                    elseif rawType:is("string") then
-                        return optionalStringClassType
-                    elseif rawType:is("boolean") then
-                        return optionalBooleanClassType
-                    elseif rawType:is("any") then
-                        return genericCalssType(types.any)
-                    elseif rawType:is("table") then
-                        return optionalTableWrapperClassType(
-                            rawType,
-                            transformPlayerDataField(rawType)
-                        )
-                    else
-                        error(`Unsupported type {rawType}?`)
-                    end
-                else
-                    error("No value found in wrapper")
-                end
-            else
-                local self = types.newtable()
-
-                self:setproperty(types.singleton("GetRawValue"), types.newfunction({head = {self}}, {head = {type}}))
-
-                return types.intersectionof(self, transformPlayerDataUDTF(type))
-            end
-        else
-            error(`Unsupported type {type}`)
-        end
-    end
 
 	for key, value in pairs(write:properties()) do
 		if value.read then
