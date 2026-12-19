@@ -16,15 +16,16 @@ type classContent<T, U> = {
     _onPathChanged : (() -> ())?,
     _onDestroyed : (() -> ())?,
 }
-type classMethods<T, U> = {
-    Get : (self : classType<T, U>) -> U?,
-    Set : (self : classType<T, U>, value : T?) -> classType<T, U>,
-    OnChanged : (self : classType<T, U>) -> signal.classType<U?>,
+export type classMethods<T, U, V> = {
+    Get : (self : V) -> U?,
+    Set : (self : V, value : T?) -> V,
+    OnChanged : (self : V) -> signal.classType<U?>,
 }
-export type classType<T, U> = classContent<T, U> & classMethods<T, U>
+export type publicClassType<T, U> = classMethods<T, U, publicClassType<T, U>>
+export type classType<T, U> = classContent<T, U> & classMethods<T, U, classType<T, U>>
 
 local module = {}
-local methods = {} :: classMethods<any, {any}>
+local methods = {} :: classMethods<any, {any}, classType<any, {any}>>
 module.__index = methods
 
 module.new = function<T, U>(

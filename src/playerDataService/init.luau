@@ -3,23 +3,19 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local number = require("@self/fields/number")
-local string = require("@self/fields/string")
-local table_ = require("@self/fields/table")
 local util = require("@self/util")
 local generic = require("@self/fields/generic")
 local boolean = require("@self/fields/boolean")
+local table_ = require("@self/fields/table")
 local optionalTableWrapper = require("@self/fields/optionalTableWrapper")
-local signal = require("./Signal")
 local replica = require("./Replica")
 
-type stringClassType = string.classType
-type numberClassType = number.classType
-type booleanClassType = boolean.classType
-type genericCalssType<T> = generic.classType<T>
-type optionalTableWrapperClassType<T, U> = optionalTableWrapper.classType<T, U>
-type optionalStringClassType = string.optionalClassType
-type optionalNumberClassType = number.optionalClassType
-type optionalBooleanClassType = boolean.optionalClassType
+type stringClassType<T = string> = generic.publicClassType<T>
+type numberClassType<T = number> = number.publicClassType<T>
+type booleanClassType<T = boolean> = boolean.publicClassType<T>
+type genericClassType<T> = generic.publicClassType<T>
+type optionalTableWrapperClassType<T, U> = optionalTableWrapper.publicClassType<T, U>
+type tableClassType<T, U, V> = table_.publicClassType<T, U, V>
 
 type rawDataWrapper<T, U = string?> = util.rawDataWrapper<T, U>
 type leaderboardWrapper<T> = number.leaderboardWrapper<T>
@@ -44,81 +40,7 @@ type storeDataWrapper<T> = {
     schedulers : {[string] : scheduler},
 }
 
-type signalClassType<T, U> = signal.classType<T, U>
-type function tableClassType(key : type, value : type, isArray : boolean) : type
-    local result = types.newtable()
-
-    local function addMethod(
-        name : string,
-        parameters : {type},
-        returns : {type}
-    )
-        result:setproperty(types.singleton(name), types.newfunction(
-            {head = parameters},
-            {head = returns}
-        ))
-    end
-
-    local transformed = transformPlayerDataField(value)
-    local unwrapped = value:is("table") and unwrap(value) or value
-    
-    addMethod("Get", {result, key}, {transformed})
-    addMethod("SetSelf", {result, types.newtable(nil, {index = key, readresult = value, writeresult = value})}, {result})
-    addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(key), transformed}})})
-    addMethod("OnAdded", {result}, {signalClassType(transformed, key)})
-    addMethod("OnRemoved", {result}, {signalClassType(transformed, key)})
-    addMethod("GetRawValue", {result}, {types.newtable(nil, {index = key, readresult = unwrapped, writeresult = unwrapped})})
-
-    if isArray then
-        addMethod("Insert", {result, value, types.optional(types.number)}, {transformed})
-        addMethod("Remove", {result, types.optional(types.number)}, {types.optional(transformed)})
-        addMethod("Find", {result, types.unionof(transformed, value), types.optional(types.number)}, {types.optional(types.number)})
-    else
-        addMethod("Set", {result, key, value}, {transformed})
-        addMethod("Delete", {result, key}, {types.optional(transformed)})
-    end
-
-    return result
-end
-
-type function unwrap(type : type) : type
-    local write = types.copy(type)
-
-    local function getUnwrapped(value : type) : type
-        if value:is("union") then
-            value = value:components()[1]
-        end
-
-        if value:is("table") then
-            local isOptional = value:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
-            value = value:readproperty(types.singleton("__PDS_ID"))
-                and value:readproperty(types.singleton("value")) :: type
-                or value
-
-            if value:is("table") then
-                value = unwrap(value)
-            end
-
-            return isOptional and types.optional(value) or value
-        else
-            return value
-        end
-    end
-
-    local indexer = write:readindexer()
-
-    if indexer then
-        write:setindexer(indexer.index, getUnwrapped(indexer.result))
-    end
-
-    for key, value in pairs(write:properties()) do
-        if value.read then
-            write:setproperty(key, getUnwrapped(value.read))
-        end
-    end
-
-    return write
-end
+type unwrap<T> = util.unwrap<T>
 
 type function transformPlayerDataField(type : type) : type
     if type:is("union") then
@@ -126,13 +48,13 @@ type function transformPlayerDataField(type : type) : type
     end
 
     if type:is("number") then
-        return numberClassType
+        return numberClassType()
     elseif type:is("string") then
-        return stringClassType
+        return stringClassType()
     elseif type:is("boolean") then
-        return booleanClassType
+        return booleanClassType()
     elseif type:is("any") then
-        return genericCalssType(types.any)
+        return genericClassType(types.any)
     elseif type:is("table") then
         local indexer = type:readindexer()
         local optionalType = type:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
@@ -142,13 +64,13 @@ type function transformPlayerDataField(type : type) : type
                 return tableClassType(
                     types.number,
                     indexer.result,
-                    true
+                    transformPlayerDataField(indexer.result)
                 )
             else
                 return tableClassType(
                     indexer.index,
                     indexer.result,
-                    false
+                    transformPlayerDataField(indexer.result)
                 )
             end
         elseif optionalType then
@@ -156,13 +78,13 @@ type function transformPlayerDataField(type : type) : type
 
             if rawType then
                 if rawType:is("number") then
-                    return optionalNumberClassType
+                    return numberClassType(types.optional(types.number))
                 elseif rawType:is("string") then
-                    return optionalStringClassType
+                    return stringClassType(types.optional(types.string))
                 elseif rawType:is("boolean") then
-                    return optionalBooleanClassType
+                    return booleanClassType(types.optional(types.boolean))
                 elseif rawType:is("any") then
-                    return genericCalssType(types.any)
+                    return genericClassType(types.any)
                 elseif rawType:is("table") then
                     return optionalTableWrapperClassType(
                         rawType,
@@ -296,20 +218,11 @@ local function transformPlayerDataField(value : rawDataWrapper<any> | any, key :
         return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
     else
         if type(rawDataWrapper.value) == "number" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "number" then
-            return rawDataWrapper.__PDS_OPTIONAL_TYPE == "number"
-                and number.newOptional(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper)
-                or number.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper),
-                rawDataWrapper
+            return number.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
         elseif type(rawDataWrapper.value) == "string" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "string" then
-            return rawDataWrapper.__PDS_OPTIONAL_TYPE == "string" 
-                and string.newOptional(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper)
-                or string.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper),
-                rawDataWrapper
+            return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
         elseif type(rawDataWrapper.value) == "boolean" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "boolean" then
-            return rawDataWrapper.__PDS_OPTIONAL_TYPE == "boolean"
-                and boolean.newOptional(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper)
-                or boolean.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper),
-                rawDataWrapper
+            return boolean.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
         elseif type(rawDataWrapper.value) == "table" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
             local tableDataHandler : table_.classType<any, any, any>?
             local wrapperDataHandler : any?

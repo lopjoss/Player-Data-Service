@@ -31,6 +31,45 @@ export type dataHandler = {
     _onDestroyed : (() -> ())?,
 }
 
+export type function unwrap(type : type) : type
+    local write = types.copy(type)
+
+    local function getUnwrapped(value : type) : type
+        if value:is("union") then
+            value = value:components()[1]
+        end
+
+        if value:is("table") then
+            local isOptional = value:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+            value = value:readproperty(types.singleton("__PDS_ID"))
+                and value:readproperty(types.singleton("value")) :: type
+                or value
+
+            if value:is("table") then
+                value = unwrap(value)
+            end
+
+            return isOptional and types.optional(value) or value
+        else
+            return value
+        end
+    end
+
+    local indexer = write:readindexer()
+
+    if indexer then
+        write:setindexer(indexer.index, getUnwrapped(indexer.result))
+    end
+
+    for key, value in pairs(write:properties()) do
+        if value.read then
+            write:setproperty(key, getUnwrapped(value.read))
+        end
+    end
+
+    return write
+end
+
 module.destroyDataHandler = function(dataHandler : dataHandler, dontDestroyChildren : boolean?)
     local connection : replica.replicaConnection? = rawget(dataHandler :: any, "_replicaConnection")
     local replicaContext : replicaContext? = rawget(dataHandler :: any, "_replicaContext")

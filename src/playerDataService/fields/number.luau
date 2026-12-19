@@ -8,14 +8,14 @@ type classContent = {
     _dataStore : OrderedDataStore?,
     _leaderboard : leaderboard?,
 }
-type classMethods<T, U> = {
-    GetLeaderboard : (self : T) -> leaderboardData,
-    GetLeaderboardRank : (self : T) -> number?,
-    Increment : (self : T, amount : number) -> (),
-    Decrement : (self : T, amount : number) -> (),
+export type classMethods<T, U> = {
+    GetLeaderboard : (self : U) -> leaderboardData,
+    GetLeaderboardRank : (self : U) -> number?,
+    Increment : (self : U, amount : number) -> (),
+    Decrement : (self : U, amount : number) -> (),
 }
-export type classType<T = number> = generic.classType<T> & classContent & classMethods<classType, T>
-export type optionalClassType<T = number?> = generic.classType<T> & classContent & classMethods<optionalClassType, T>
+export type publicClassType<T> = generic.publicClassType<T> & classMethods<T, publicClassType<T>>
+export type classType<T> = generic.classType<T> & classContent & classMethods<T, classType<T>>
 
 type leaderboardData = {[string] : {
     userId : number,
@@ -36,16 +36,12 @@ export type leaderboardWrapper<T> = {
 local dataStores : {[string] : OrderedDataStore} = {}
 local onLeaderboardsSync : {() -> ()} = {}
 
-local methods = setmetatable({}, generic) :: classMethods<classType, number>
-local optionalMethods = setmetatable({}, generic) :: classMethods<optionalClassType, number?>
+local methods = setmetatable({}, generic) :: classMethods<number?, classType<number?>>
 
 local module = {}
 module.__index = methods
 
 module.useMock = false
-
-local optional = {}
-optional.__index = optionalMethods
 
 local function getLeaderboardData(dataStore : OrderedDataStore) : leaderboardData
     local data : leaderboardData = {}
@@ -169,20 +165,19 @@ module.processDataTemplate = function(data : {[any] : any}, leaderboardsReplica 
     end
 end
 
-local function new(
-    value : number | number?,
+module.new = function<T>(
+    value : T,
     replicaContext : util.replicaContext,
     key : any,
     parent : util.dataHandler?,
-    rawDataWrapper : util.rawDataWrapper<number> | util.rawDataWrapper<number?>,
-    metatable : any?
-) : classType | optionalClassType
-    local self : optionalClassType
+    rawDataWrapper : util.rawDataWrapper<T> | util.rawDataWrapper<T>
+) : classType<T>
+    local self : classType<T>
     
     self = setmetatable(
         generic.new(value, replicaContext, key, parent, rawDataWrapper) :: {},
-        metatable
-    ) :: optionalClassType
+        module
+    ) :: classType<T>
 
     local path = util.solvePath(self)
 
@@ -240,25 +235,15 @@ local function new(
     return self
 end
 
-module.new = function(value : number, replicaContext : util.replicaContext, key : any, parent : util.dataHandler?, rawDataWrapper : util.rawDataWrapper<number>) : classType
-    return new(value, replicaContext, key, parent, rawDataWrapper, module) :: any
-end
-
-module.newOptional = function(value : number?, replicaContext : util.replicaContext, key : any, parent : util.dataHandler?, rawDataWrapper : util.rawDataWrapper<number?>) : optionalClassType
-    return new(value, replicaContext, key, parent, rawDataWrapper, optional) :: any
-end
-
-local function getLeaderboard(self : classType | optionalClassType) : leaderboardData
+methods.GetLeaderboard = function(self : classType<number?>) : leaderboardData
     if self._leaderboard then
         return self._leaderboard.data
     else
         error("No leaderboard found, are you sure its template value is correctly configured?")
     end
 end
-methods.GetLeaderboard = getLeaderboard
-optionalMethods.GetLeaderboard = getLeaderboard
 
-local function getLeaderboardRank(self : classType | optionalClassType) : number?
+methods.GetLeaderboardRank = function(self : classType<number?>) : number?
     if self._leaderboard then
         if self._replicaContext then
             local leaderboardPlayerData = self._leaderboard.data[`{self._replicaContext.player.UserId}`]
@@ -271,18 +256,8 @@ local function getLeaderboardRank(self : classType | optionalClassType) : number
         error("No leaderboard found, are you sure its template value is correctly configured?")
     end
 end
-methods.GetLeaderboardRank = getLeaderboardRank
-optionalMethods.GetLeaderboardRank = getLeaderboardRank
 
-methods.Increment = function(self : classType, amount : number)
-    self:Set(self._value + amount)
-end
-
-methods.Decrement = function(self : classType, amount : number)
-    self:Set(self._value - amount)
-end
-
-optionalMethods.Increment = function(self : optionalClassType, amount : number)
+methods.Increment = function(self : classType<number?>, amount : number)
     local value = self._value
 
     if value ~= nil then
@@ -292,7 +267,7 @@ optionalMethods.Increment = function(self : optionalClassType, amount : number)
     end
 end
 
-optionalMethods.Decrement = function(self : optionalClassType, amount : number)
+methods.Decrement = function(self : classType<number?>, amount : number)
     local value = self._value
 
     if value ~= nil then

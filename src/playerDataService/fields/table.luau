@@ -2,6 +2,45 @@ local signal = require("../../Signal")
 local util = require("../util")
 local replica = require("../../Replica")
 
+type signalClassType<T, U> = signal.classType<T, U>
+type unwrap<T> = util.unwrap<T>
+
+export type function publicClassType(key : type, value : type, transformed : type) : type
+    local result = types.newtable()
+
+    local function addMethod(
+        name : string,
+        parameters : {type},
+        returns : {type}
+    )
+        result:setproperty(types.singleton(name), types.newfunction(
+            {head = parameters},
+            {head = returns}
+        ))
+    end
+
+    local unwrapped = value:is("table") and unwrap(value) or value
+    local signal = signalClassType(transformed, key)
+    
+    addMethod("Get", {result, key}, {transformed})
+    addMethod("SetSelf", {result, types.newtable(nil, {index = key, readresult = value, writeresult = value})}, {result})
+    addMethod("Iterate", {result}, {types.newfunction({}, {head = {types.optional(key), transformed}})})
+    addMethod("OnAdded", {result}, {signal})
+    addMethod("OnRemoved", {result}, {signal})
+    addMethod("GetRawValue", {result}, {types.newtable(nil, {index = key, readresult = unwrapped, writeresult = unwrapped})})
+
+    if key:is("number") then
+        addMethod("Insert", {result, value, types.optional(types.number)}, {transformed})
+        addMethod("Remove", {result, types.optional(types.number)}, {types.optional(transformed)})
+        addMethod("Find", {result, types.unionof(transformed, value), types.optional(types.number)}, {types.optional(types.number)})
+    else
+        addMethod("Set", {result, key, value}, {transformed})
+        addMethod("Delete", {result, key}, {types.optional(transformed)})
+    end
+
+    return result
+end
+
 type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : classType<T, U, V>?, replicaContext : util.replicaContext) -> (U, util.rawDataWrapper<{[T] : V}>)
 type classContent<T, U, V> = {
     _table : {[T] : U},
