@@ -9,8 +9,8 @@ type classContent = {
     _leaderboard : leaderboard?,
 }
 export type classMethods<T, U> = {
-    GetLeaderboard : (self : U) -> leaderboardData,
-    GetLeaderboardRank : (self : U) -> number?,
+    GetLeaderboardAsync : (self : U) -> leaderboardData,
+    GetLeaderboardRankAsync : (self : U) -> number?,
     Increment : (self : U, amount : number) -> (),
     Decrement : (self : U, amount : number) -> (),
 }
@@ -26,6 +26,8 @@ type leaderboard = {
     path : {any},
     storeName : string,
     data : leaderboardData,
+    synced : boolean,
+    pending : {thread},
 }
 
 export type leaderboardWrapper<T> = {
@@ -82,7 +84,9 @@ local function createLeaderboard(storeName : string, path : {any}) : leaderboard
     local leaderboard : leaderboard = {
         path = path,
         storeName = storeName,
-        data = getLeaderboardData(dataStore),
+        data = {},
+        synced = false,
+        pending = {},
     }
 
     dataStores[storeName] = dataStore
@@ -91,7 +95,7 @@ local function createLeaderboard(storeName : string, path : {any}) : leaderboard
 end
 
 module.syncLeaderboards = function(interval : number, leaderboardsReplica : replica.replicaServer)
-    while task.wait(interval) do
+    while true do
         for dataStoreName, dataStore in pairs(dataStores) do
             local data = getLeaderboardData(dataStore)
             local leaderboard : leaderboard = leaderboardsReplica.Data[dataStoreName]
@@ -114,6 +118,14 @@ module.syncLeaderboards = function(interval : number, leaderboardsReplica : repl
                     leaderboardsReplica:Set({dataStoreName, "data", `{userId}`}, nil)
                 end
             end
+
+            if not leaderboard.synced then
+                leaderboard.synced = true
+
+                for _, thread in ipairs(leaderboard.pending) do
+                    task.spawn(thread, data)
+                end
+            end
         end
 
         leaderboardsReplica:FireAllClients()
@@ -121,6 +133,8 @@ module.syncLeaderboards = function(interval : number, leaderboardsReplica : repl
         for _, callback in ipairs(onLeaderboardsSync) do
             callback()
         end
+
+        task.wait(interval)
     end
 end
 
@@ -130,6 +144,16 @@ end
 
 module.initClientLeaderboardsSyncListener = function(leaderboardsReplica : replica.replicaClient)
     leaderboardsReplica.OnClientEvent:Connect(function()
+        for _, leaderboard : leaderboard in pairs(leaderboardsReplica.Data) do
+            if not leaderboard.synced then
+                leaderboard.synced = true
+
+                for _, thread in ipairs(leaderboard.pending) do
+                    task.spawn(thread, leaderboard.data)
+                end
+            end
+        end
+
         for _, callback in ipairs(onLeaderboardsSync) do
             callback()
         end
@@ -303,17 +327,29 @@ module.new = function<T>(
     return self
 end
 
-methods.GetLeaderboard = function(self : classType<number?>) : leaderboardData
+methods.GetLeaderboardAsync = function(self : classType<number?>) : leaderboardData
     if self._leaderboard then
-        return self._leaderboard.data
+        if self._leaderboard.synced then
+            return self._leaderboard.data
+        else
+            table.insert(self._leaderboard.pending, coroutine.running())
+
+            return coroutine.yield<<(), (leaderboardData)>>()
+        end
     else
         error("No leaderboard found, are you sure its template value is correctly configured?")
     end
 end
 
-methods.GetLeaderboardRank = function(self : classType<number?>) : number?
+methods.GetLeaderboardRankAsync = function(self : classType<number?>) : number?
     if self._leaderboard then
         if self._replicaContext then
+            if not self._leaderboard.synced then
+                table.insert(self._leaderboard.pending, coroutine.running())
+
+                coroutine.yield()
+            end
+
             local leaderboardPlayerData = self._leaderboard.data[`{self._replicaContext.player.UserId}`]
 
             return leaderboardPlayerData and leaderboardPlayerData.rank or nil
