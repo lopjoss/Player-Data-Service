@@ -42,6 +42,7 @@ local module = {}
 module.__index = methods
 
 module.useMock = false
+module.leaderboardWrites = {} :: {[Player] : {[string] : {pending : {thread}, writing : boolean}}}
 
 local function getLeaderboardData(dataStore : OrderedDataStore) : leaderboardData
     local data : leaderboardData = {}
@@ -165,6 +166,69 @@ module.processDataTemplate = function(data : {[any] : any}, leaderboardsReplica 
     end
 end
 
+module.initPlayerLeaderboardWrites = function(player : Player, leaderboardsReplica : replica.replicaServer)
+    module.leaderboardWrites[player] = {}
+
+    for storeName, _ in pairs(leaderboardsReplica.Data) do
+        module.leaderboardWrites[player][storeName] = {
+            pending = {},
+            writing = false
+        }
+    end
+end
+
+module.cleanUpPlayerLeaderboardWrites = function(player : Player)
+    local leaderboardWrites = module.leaderboardWrites[player]
+
+    if leaderboardWrites then
+        for _, leaderboardWrites in pairs(leaderboardWrites) do
+            for _, thread in ipairs(leaderboardWrites.pending) do
+                task.spawn(thread, false)
+            end
+
+            leaderboardWrites.pending = {}
+        end
+
+        module.leaderboardWrites[player] = nil
+    end
+end
+
+module.writeLeaderboard = function(player : Player, dataStore : OrderedDataStore, storeName : string, value : number?) : boolean
+    local leaderboardWrites = module.leaderboardWrites[player][storeName]
+
+    if leaderboardWrites then
+        if leaderboardWrites.writing then
+            table.insert(leaderboardWrites.pending, coroutine.running())
+    
+            if not coroutine.yield<<(), (boolean)>>() then
+                return false
+            end
+        end
+    
+        leaderboardWrites.writing = true
+    
+        local success = pcall(function()
+            if value then
+                dataStore:SetAsync(`{player.UserId}`, value)
+            else
+                dataStore:RemoveAsync(`{player.UserId}`)
+            end
+        end)
+    
+        leaderboardWrites.writing = false
+    
+        for i, thread in ipairs(leaderboardWrites.pending) do
+            task.spawn(thread, i == #leaderboardWrites.pending)
+        end
+    
+        leaderboardWrites.pending = {}
+    
+        return success
+    else
+        return false
+    end
+end
+
 module.new = function<T>(
     value : T,
     replicaContext : util.replicaContext,
@@ -206,18 +270,6 @@ module.new = function<T>(
         local dataStore = self._dataStore
         local storeName = self._leaderboard.storeName
 
-        local function write(value : number?) : boolean
-            local success = pcall(function()
-                if value then
-                    dataStore:SetAsync(`{replicaContext.player.UserId}`, value)
-                else
-                    dataStore:RemoveAsync(`{replicaContext.player.UserId}`)
-                end
-            end)
-
-            return success
-        end
-
         local function onSet(value : number?)
             local index = table.find(failedLDDeletions, storeName)
     
@@ -225,7 +277,7 @@ module.new = function<T>(
                 table.remove(failedLDDeletions, index)
             end
 
-            task.spawn(write, value)
+            task.spawn(module.writeLeaderboard, replicaContext.player, dataStore, storeName, value)
         end
 
         self._onSet = onSet
@@ -233,7 +285,7 @@ module.new = function<T>(
             table.insert(failedLDDeletions, storeName)
 
             task.spawn(function()
-                local success = write(nil)
+                local success = module.writeLeaderboard(replicaContext.player, dataStore, storeName)
             
                 if success then
                     local index = table.find(failedLDDeletions, storeName)

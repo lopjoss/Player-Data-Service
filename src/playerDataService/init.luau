@@ -623,6 +623,8 @@ module.init = function<T>(
 
                         leaderboardsReplica:Unsubscribe(player)
 
+                        number.cleanUpPlayerLeaderboardWrites(player)
+
                         if thread then
                             task.spawn(thread)
                         end
@@ -666,6 +668,8 @@ module.init = function<T>(
                             replica:Subscribe(player)
                             leaderboardsReplica:Subscribe(player)
     
+                            number.initPlayerLeaderboardWrites(player, leaderboardsReplica)
+
                             data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, leaderboardsReplica, player), profile.Data)
     
                             playerData[player] = data
@@ -682,9 +686,7 @@ module.init = function<T>(
                             for _, storeName in ipairs(profile.Data.failedLDDeletions) do
                                 task.spawn(function()
                                     local dataStore = DataStoreService:GetOrderedDataStore(storeName)
-                                    local success = pcall(function()
-                                        dataStore:RemoveAsync(`{player.UserId}`)
-                                    end)
+                                    local success = number.writeLeaderboard(player, dataStore, storeName)
     
                                     if success then
                                         local index = table.find(profile.Data.failedLDDeletions, storeName)
