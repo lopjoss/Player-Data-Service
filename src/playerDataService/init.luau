@@ -384,7 +384,7 @@ module.init = function<T>(
     }?
 ) : {
     server : {
-        getPlayerDataAsync : (Player) -> transformPlayerDataUDTF<T>?,
+        getPlayerDataAsync : (Player) -> transformPlayerDataUDTF<T>,
         createScheduler : <T>(dataHandler : T, delay : number) -> (T, string),
         destroyScheduler : (schedulerId : string, player : Player?) -> (),
         optional : typeof(module.optional),
@@ -547,7 +547,7 @@ module.init = function<T>(
             end
         end
 
-        local function getPlayerDataAsync(player : Player) : transformPlayerDataUDTF<T>?
+        local function getPlayerDataAsync(player : Player) : transformPlayerDataUDTF<T>
             if player.Parent == Players then
                 local playerData = playerData[player]
 
@@ -558,11 +558,15 @@ module.init = function<T>(
 
                     table.insert(pendingRequests[player], coroutine.running())
 
-                    return coroutine.yield<<(), (transformPlayerDataUDTF<T>?)>>()
+                    playerData = coroutine.yield<<(), (transformPlayerDataUDTF<T>?)>>()
+
+                    if playerData then
+                        return playerData
+                    end
                 end
-            else
-                return nil
             end
+
+            error("Player left before being able to retreive its data")
         end
 
         local function clearPendingRequests(player : Player, playerData : transformPlayerDataUDTF<T>?)
