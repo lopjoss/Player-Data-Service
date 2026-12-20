@@ -170,7 +170,8 @@ module.new = function<T>(
     replicaContext : util.replicaContext,
     key : any,
     parent : util.dataHandler?,
-    rawDataWrapper : util.rawDataWrapper<T> | util.rawDataWrapper<T>
+    rawDataWrapper : util.rawDataWrapper<T> | util.rawDataWrapper<T>,
+    failedLDDeletions : {string}?
 ) : classType<T>
     local self : classType<T>
     
@@ -201,35 +202,50 @@ module.new = function<T>(
         end
     end
 
-    if not module.useMock and replicaContext.type == "server" and self._dataStore then
+    if not module.useMock and replicaContext.type == "server" and failedLDDeletions and self._leaderboard and self._dataStore then
         local dataStore = self._dataStore
+        local storeName = self._leaderboard.storeName
 
-        local function write(value : number?)
-            task.spawn(function()
-                local success, errmsg = pcall(function()
-                    if value then
-                        dataStore:SetAsync(`{replicaContext.player.UserId}`, value)
-                    else
-                        dataStore:RemoveAsync(`{replicaContext.player.UserId}`)
-                    end
-                end)
-
-                if success then
-                    self._rawDataWrapper.__PDS_FAILED_LD_WRITE = nil
+        local function write(value : number?) : boolean
+            local success = pcall(function()
+                if value then
+                    dataStore:SetAsync(`{replicaContext.player.UserId}`, value)
                 else
-                    self._rawDataWrapper.__PDS_FAILED_LD_WRITE = true
+                    dataStore:RemoveAsync(`{replicaContext.player.UserId}`)
+                end
+            end)
 
-                    warn(errmsg)
+            return success
+        end
+
+        local function onSet(value : number?)
+            local index = table.find(failedLDDeletions, storeName)
+    
+            if index then
+                table.remove(failedLDDeletions, index)
+            end
+
+            task.spawn(write, value)
+        end
+
+        self._onSet = onSet
+        self._onDestroyedInheritor = function()
+            table.insert(failedLDDeletions, storeName)
+
+            task.spawn(function()
+                local success = write(nil)
+            
+                if success then
+                    local index = table.find(failedLDDeletions, storeName)
+        
+                    if index then
+                        table.remove(failedLDDeletions, index)
+                    end
                 end
             end)
         end
 
-        self._onSet = write
-        self._onDestroyedInheritor = function()
-            write(nil)
-        end
-
-        write(self._rawDataWrapper.value)
+        onSet(self._rawDataWrapper.value)
     end
 
     return self

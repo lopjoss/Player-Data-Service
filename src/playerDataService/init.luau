@@ -1,6 +1,7 @@
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local DataStoreService = game:GetService("DataStoreService")
 
 local number = require("@self/fields/number")
 local util = require("@self/util")
@@ -35,9 +36,10 @@ type scheduler = {
     useOptionalTableWrapperInnerClass : boolean?,
 }
 
-type storeDataWrapper<T> = {
+type playerDataWrapper<T> = {
     data : T,
     schedulers : {[string] : scheduler},
+    failedLDDeletions : {string},
 }
 
 type unwrap<T> = util.unwrap<T>
@@ -208,7 +210,13 @@ end
 
 local module = {}
 
-local function transformPlayerDataField(value : rawDataWrapper<any> | any, key : any, parent : util.dataHandler?, replicaContext : util.replicaContext) : (any, util.rawDataWrapper<any>)
+local function transformPlayerDataField(
+    value : rawDataWrapper<any> | any,
+    key : any,
+    replicaContext : util.replicaContext,
+    playerDataWrapper : playerDataWrapper<any>?,
+    parent : util.dataHandler?
+) : (any, util.rawDataWrapper<any>)
     local rawDataWrapper : util.rawDataWrapper<any> = type(value) == "table" and value.__PDS_ID and value or {
         value = type(value) == "table" and table.clone(value) or value,
         __PDS_ID = HttpService:GenerateGUID(false),
@@ -218,7 +226,7 @@ local function transformPlayerDataField(value : rawDataWrapper<any> | any, key :
         return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
     else
         if type(rawDataWrapper.value) == "number" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "number" then
-            return number.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
+            return number.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper, playerDataWrapper and playerDataWrapper.failedLDDeletions), rawDataWrapper
         elseif type(rawDataWrapper.value) == "string" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "string" then
             return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
         elseif type(rawDataWrapper.value) == "boolean" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "boolean" then
@@ -226,17 +234,21 @@ local function transformPlayerDataField(value : rawDataWrapper<any> | any, key :
         elseif type(rawDataWrapper.value) == "table" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
             local tableDataHandler : table_.classType<any, any, any>?
             local wrapperDataHandler : any?
+
+            local function transformChild(value : any, key : any, parent : any)
+                return transformPlayerDataField(value, key, replicaContext, playerDataWrapper, parent)
+            end
     
             if rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
-                tableDataHandler = rawDataWrapper.value and table_.new({}, transformPlayerDataField, replicaContext, key, parent, rawDataWrapper)
-                wrapperDataHandler = optionalTableWrapper.new(tableDataHandler, transformPlayerDataField :: any, replicaContext, key, parent, rawDataWrapper)
+                tableDataHandler = rawDataWrapper.value and table_.new({}, transformChild, replicaContext, key, parent, rawDataWrapper)
+                wrapperDataHandler = optionalTableWrapper.new(tableDataHandler, transformChild, replicaContext, key, parent, rawDataWrapper)
             else
-                tableDataHandler = table_.new({}, transformPlayerDataField, replicaContext, key, parent, rawDataWrapper :: util.rawDataWrapper<{[any] : any}>)
+                tableDataHandler = table_.new({}, transformChild, replicaContext, key, parent, rawDataWrapper)
             end
     
             if tableDataHandler then
                 for key, value in pairs(rawDataWrapper.value) do
-                    local dataHandler, rawDataWrapperChild = transformPlayerDataField(value, key, tableDataHandler, replicaContext)
+                    local dataHandler, rawDataWrapperChild = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, tableDataHandler)
     
                     tableDataHandler._table[key] = dataHandler
                     rawDataWrapper.value[key] = rawDataWrapperChild
@@ -250,13 +262,13 @@ local function transformPlayerDataField(value : rawDataWrapper<any> | any, key :
     error(`Unsupported type {type(rawDataWrapper.value)}`)
 end
 
-local function transformPlayerData<T>(data : T, replicaContext : util.replicaContext, parent : any?) : transformPlayerDataUDTF<T>
+local function transformPlayerData<T>(data : T, replicaContext : util.replicaContext, playerDataWrapper : playerDataWrapper<any>?) : transformPlayerDataUDTF<T>
     assert(type(data) == "table", "expected a table type")
 
     local result = {}
 
     for key, value in pairs(data) do
-        local dataHandler = transformPlayerDataField(value, key, parent, replicaContext)
+        local dataHandler = transformPlayerDataField(value, key, replicaContext, playerDataWrapper)
 
         result[key] = dataHandler
     end
@@ -402,13 +414,14 @@ module.init = function<T>(
         local profileStore = require("./ProfileStore")
         local replicaServer = replica.server()
 
-        local wrappedStoreData : storeDataWrapper<T> = {
+        local defaultPlayerData : playerDataWrapper<T> = {
             data = dataTemplate,
-            schedulers = {}
+            schedulers = {},
+            failedLDDeletions = {}
         }
         local playerDataToken = replicaServer.Token("playerData")
-        local playerStore = profileStore.New(configs and configs.storeName or "PlayerStore", wrappedStoreData)
-        local profiles : {[Player] : profileStore.Profile<storeDataWrapper<T>>} = {}
+        local playerStore = profileStore.New(configs and configs.storeName or "PlayerStore", defaultPlayerData)
+        local profiles : {[Player] : profileStore.Profile<playerDataWrapper<T>>} = {}
         local playerData : {[Player] : transformPlayerDataUDTF<T>} = {}
         local pendingRequests : {[Player] : {thread}} = {}
         local replicas : {[Player] : replica.replicaServer} = {}
@@ -422,7 +435,7 @@ module.init = function<T>(
         task.spawn(number.syncLeaderboards, configs and configs.leaderboardsSyncInterval or 60, leaderboardsReplica)
 
         local function destroyScheduler(schedulerId : string, player : Player?)
-            local function destroy(profile : profileStore.Profile<storeDataWrapper<T>>?)
+            local function destroy(profile : profileStore.Profile<playerDataWrapper<T>>?)
                 if profile then
                     if profile:IsActive() then
                         profile.Data.schedulers[schedulerId] = nil
@@ -597,11 +610,11 @@ module.init = function<T>(
 
                     profile:AddUserId(player.UserId)
                     
-                    wrapPlayerDataFields(profile.Data.data, wrappedStoreData.data)
+                    wrapPlayerDataFields(profile.Data.data, defaultPlayerData.data)
 
                     if not configs or not configs.dontReconcile then
-                        reconcile(profile.Data :: any, wrappedStoreData :: any, {"data"}, true)
-                        reconcile(profile.Data.data, wrappedStoreData.data)
+                        reconcile(profile.Data :: any, defaultPlayerData :: any, {"data"}, true)
+                        reconcile(profile.Data.data, defaultPlayerData.data)
                     end
 
                     profile.OnSessionEnd:Connect(function()
@@ -653,7 +666,7 @@ module.init = function<T>(
                             replica:Subscribe(player)
                             leaderboardsReplica:Subscribe(player)
     
-                            data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, leaderboardsReplica, player))
+                            data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, leaderboardsReplica, player), profile.Data)
     
                             playerData[player] = data
                             replicas[player] = replica
@@ -663,6 +676,23 @@ module.init = function<T>(
     
                                 task.delay(delay, function()
                                     processSchedulerOps(player, schedulerId)
+                                end)
+                            end
+
+                            for _, storeName in ipairs(profile.Data.failedLDDeletions) do
+                                task.spawn(function()
+                                    local dataStore = DataStoreService:GetOrderedDataStore(storeName)
+                                    local success = pcall(function()
+                                        dataStore:RemoveAsync(`{player.UserId}`)
+                                    end)
+    
+                                    if success then
+                                        local index = table.find(profile.Data.failedLDDeletions, storeName)
+
+                                        if index then
+                                            table.remove(profile.Data.failedLDDeletions, index)
+                                        end
+                                    end
                                 end)
                             end
                         end

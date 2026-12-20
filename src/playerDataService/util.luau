@@ -8,7 +8,6 @@ export type rawDataWrapper<T, U = string?> = {
     read value : T,
     __PDS_ID : string,
     __PDS_OPTIONAL_TYPE : U,
-    __PDS_FAILED_LD_WRITE : boolean?,
 }
 export type replicaContext = {
     type : "server",

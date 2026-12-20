@@ -3,7 +3,7 @@ local util = require("../util")
 local replica = require("../../Replica")
 local table_ = require("./table")
 
-type transformPlayerDataField<T> = (value : any, key : any, parent : table_.classType<any, any, any>?, replicaContext : util.replicaContext) -> (T, util.rawDataWrapper<any>)
+type transformPlayerDataField<T> = (value : any, key : any, parent : table_.classType<any, any, any>?) -> (T, util.rawDataWrapper<any>)
 type classContent<T, U> = {
     _tableClass : (U & table_.classType<any, any, any>)?,
     _transformPlayerDataField : transformPlayerDataField<U>,
@@ -97,7 +97,7 @@ methods.Set = function<T, U>(self : classType<T, U>, value : T?) : classType<T, 
             local rawData : {[any] : util.rawDataWrapper<any>} = {}
 
             for key, value in pairs(value) do
-                local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, table_, replicaContext)
+                local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, table_)
 
                 table_._table[key] = dataHandler
                 rawData[key] = rawDataWrapper

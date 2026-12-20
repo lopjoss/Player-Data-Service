@@ -41,7 +41,7 @@ export type function publicClassType(key : type, value : type, transformed : typ
     return result
 end
 
-type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : classType<T, U, V>?, replicaContext : util.replicaContext) -> (U, util.rawDataWrapper<{[T] : V}>)
+type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : classType<T, U, V>) -> (U, util.rawDataWrapper<{[T] : V}>)
 type classContent<T, U, V> = {
     _table : {[T] : U},
     _onAddedSignal : signal.classType<U, T>?,
@@ -225,7 +225,7 @@ methods.SetSelf = function<T, U, V>(self : classType<T, U, V>, value : {[T] : V}
             local rawData : {[T] : util.rawDataWrapper<V>} = {}
 
             for key, value in pairs(value) do
-                local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self, replicaContext)
+                local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self)
     
                 dataHandlers[key] = dataHandler
                 rawData[key] = rawDataWrapper
@@ -286,7 +286,7 @@ methods.Set = function<T, U, V>(self : classType<T, U, V>, key : T, value : V) :
     end
     
     local path, replicaContext = util.solvePath(self)
-    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self, replicaContext)
+    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, key, self)
     local onAddedSignal : signal.classType<U, T>? = rawget(self :: any, "_onAddedSignal")
 
     self._table[key] = dataHandler
@@ -381,7 +381,7 @@ methods.Insert = function<T, U, V>(self : classType<T, U, V>, value : V, positio
     position = position and (if position > #self._table then #self._table + 1
         elseif position <= 0 then 1 else position) or #self._table + 1
     
-    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, position :: T, self, replicaContext)
+    local dataHandler, rawDataWrapper = self._transformPlayerDataField(value, position :: T, self)
     table.insert(self._table, position, dataHandler)
     
     if replicaContext.type == "server" then
