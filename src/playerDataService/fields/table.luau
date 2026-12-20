@@ -51,7 +51,7 @@ type classContent<T, U, V> = {
     _replicaConnection : replica.replicaConnection?,
     _parent : util.dataHandler?,
     _key : any,
-    _rawDataWrapper : util.rawDataWrapper<{[T] : V}>,
+    _rawDataWrapper : util.rawDataWrapper<{[T] : util.rawDataWrapper<V>}>,
     _onPathChanged : (() -> ())?,
     _onDestroyed : (() -> ())?,
 }
@@ -262,7 +262,7 @@ methods.GetRawValue = function<T, U, V>(self : classType<T, U, V>) : {[T] : V}
     local function unwrap(rawDataWrapper : util.rawDataWrapper<{[any] : any}>) : {[any] : any}
         local unwrapped : {[any] : any} = {}
 
-        for key, dataWrapper : util.rawDataWrapper<V> in pairs(rawDataWrapper.value) do
+        for key, dataWrapper : util.rawDataWrapper<any> in pairs(rawDataWrapper.value) do
             if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
                 unwrapped[key] = unwrap(dataWrapper)
             else
@@ -431,9 +431,20 @@ end
 
 methods.Find = function<T, U, V>(self : classType<T, U, V>, needle : U | V, init : number?) : number?
     local index = table.find(self._table, needle, init)
-    local rawDataIndex = not index and table.find(self._rawDataWrapper.value, needle, init)
 
-    return index or rawDataIndex or nil
+    if not index then
+        for i = init or 1, #self._table do
+            local rawDataWrapper = self._rawDataWrapper.value[i]
+            
+            if rawDataWrapper.value == needle then
+                index = i
+    
+                break
+            end
+        end
+    end
+
+    return index
 end
 
 return module
