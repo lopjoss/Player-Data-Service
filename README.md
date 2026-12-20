@@ -42,10 +42,7 @@ local pds = require(game.ReplicatedStorage.PlayerDataService).server
 
 local function onPlayerAdded(player: Player)
     local data = pds.getPlayerDataAsync(player)
-    
-    if data then
-        data.coins:Increment(10)
-    end
+    data.coins:Increment(10)
 end
 
 Players.PlayerAdded:Connect(onPlayerAdded)
@@ -59,7 +56,7 @@ To receive player data changes, require the same module in a local script and ge
 
 ```lua
 local pds = require(game.ReplicatedStorage.PlayerDataService).client
-local data = client.getPlayerDataAsync(player)
+local data = pds.getPlayerDataAsync()
 
 data.coins:OnChanged():Connect(function(newValue, oldValue)
     print(`Received {newValue - oldValue} coins`)
@@ -180,10 +177,10 @@ For an optional numeric field, setting an optional score to `nil` or deleting th
 Available through the initialized module's `.server` table.
 
 <details>
-<summary><code>getPlayerDataAsync(player): PlayerData?</code></summary>
+<summary><code>getPlayerDataAsync(player): PlayerData</code></summary>
 
 
-Waits for the player's data and returns its data handlers, or `nil` if unavailable through the normal loading/leaving flow.
+Waits for the player's data and returns its handlers. Raises an error if loading fails or the player leaves before it finishes.
 
 </details>
 
@@ -286,14 +283,14 @@ Returns a signal. Callbacks connected to it receive `(newValue, previousValue)`.
 Adds or subtracts `amount` from the current value.
 
 </details>
-<details><summary><code>GetLeaderboard(): leaderboardData</code></summary>
+<details><summary><code>GetLeaderboardAsync(): leaderboardData</code></summary>
 
-Returns the current leaderboard from a numeric handler configured with `.leaderboard`. The table is keyed by string user IDs. Each row has numeric `userId`, `rank`, and `points` fields.
+Returns the cached leaderboard for a numeric field configured with `.leaderboard`. Yields if the first sync is still pending. Keys are string user IDs. Each row has numeric `userId`, `rank`, and `points` fields.
 
 </details>
-<details><summary><code>GetLeaderboardRank(): number?</code></summary>
+<details><summary><code>GetLeaderboardRankAsync(): number?</code></summary>
 
-Returns the rank of the player who owns the handler, or `nil` if the player has no row in the leaderboard. Use this on a numeric handler configured with `.leaderboard`.
+Returns the player's rank in the configured leaderboard, or `nil` if they have no entry. Yields if the first sync is still pending.
 
 </details>
 
