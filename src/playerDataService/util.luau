@@ -31,20 +31,20 @@ export type dataHandler = {
 }
 
 export type function unwrap(type : type) : type
-    local write = types.copy(type)
-
-    local function getUnwrapped(value : type) : type
+    local function getUnwrapped(value : type, recursive : boolean?) : type
         if value:is("union") then
             value = value:components()[1]
         end
 
         if value:is("table") then
-            local isOptional = value:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+            local optionalType = value:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+            local isOptional = optionalType and optionalType:is("singleton") and true
+
             value = value:readproperty(types.singleton("__PDS_ID"))
                 and value:readproperty(types.singleton("value")) :: type
                 or value
 
-            if value:is("table") then
+            if recursive and value:is("table") and (not isOptional or optionalType and optionalType:value() ~= "any") then
                 value = unwrap(value)
             end
 
@@ -54,19 +54,34 @@ export type function unwrap(type : type) : type
         end
     end
 
+    local write = getUnwrapped(types.copy(type))
     local indexer = write:readindexer()
 
     if indexer then
-        write:setindexer(indexer.index, getUnwrapped(indexer.result))
+        write:setindexer(indexer.index, getUnwrapped(indexer.result, true))
     end
 
     for key, value in pairs(write:properties()) do
         if value.read then
-            write:setproperty(key, getUnwrapped(value.read))
+            write:setproperty(key, getUnwrapped(value.read, true))
         end
     end
 
     return write
+end
+
+module.unwrap = function<T>(rawDataWrapper : {[any] : any}) : unwrap<T>
+    local unwrapped : any = {}
+
+    for key, dataWrapper in pairs(rawDataWrapper.__PDS_ID and rawDataWrapper.value or rawDataWrapper) do
+        if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+            unwrapped[key] = module.unwrap<<{}>>(dataWrapper)
+        else
+            unwrapped[key] = dataWrapper.value
+        end
+    end
+
+    return unwrapped :: unwrap<T>
 end
 
 module.destroyDataHandler = function(dataHandler : dataHandler, dontDestroyChildren : boolean?)

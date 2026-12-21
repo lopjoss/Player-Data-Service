@@ -397,12 +397,13 @@ module.init = function<T>(
     }?
 ) : {
     server : {
-        getPlayerDataAsync : (Player) -> transformPlayerDataUDTF<T>,
+        getPlayerDataAsync : (player : Player) -> transformPlayerDataUDTF<T>,
         createScheduler : <T>(dataHandler : T, delay : number) -> (T, string),
         destroyScheduler : (schedulerId : string, player : Player?) -> (),
         optional : typeof(module.optional),
         emptyOptional : typeof(module.emptyOptional),
         onLeaderboardsSync : typeof(number.onLeaderboardsSync),
+        getOfflineDataAsync : (userId : number) -> unwrap<T>,
     },
     client : {
         getPlayerDataAsync : () -> transformPlayerDataUDTF<T>,
@@ -715,6 +716,25 @@ module.init = function<T>(
             end
         end
 
+        local function getOfflineDataAsync(userId : number) : unwrap<T>
+            local player = Players:GetPlayerByUserId(userId)
+            local profile : profileStore.Profile<playerDataWrapper<T>>? = player and profiles[player]
+
+            if not profile then
+                local success, profile = pcall<<(), (profileStore.Profile<playerDataWrapper<T>>)>>(function()
+                    return (configs and configs.useMock and playerStore.Mock or playerStore):GetAsync(`{userId}`) :: profileStore.Profile<playerDataWrapper<T>>
+                end)
+    
+                if success and profile then
+                    return util.unwrap(deepCopy(profile.Data.data))
+                else
+                    error(`Failed to get offline data from user ID {userId}: {profile or "No player found with given ID"}`)
+                end
+            else
+                return util.unwrap(profile.Data.data)
+            end
+        end
+
         Players.PlayerAdded:Connect(function(player)
             initPlayer(player)
         end)
@@ -739,6 +759,7 @@ module.init = function<T>(
                 optional = module.optional,
                 emptyOptional = module.emptyOptional,
                 onLeaderboardsSync = number.onLeaderboardsSync,
+                getOfflineDataAsync = getOfflineDataAsync,
             },
             client = nil :: any,
         }

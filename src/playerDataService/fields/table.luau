@@ -259,21 +259,7 @@ methods.Get = function<T, U, V>(self : classType<T, U, V>, key : T) : U
 end
 
 methods.GetRawValue = function<T, U, V>(self : classType<T, U, V>) : {[T] : V}
-    local function unwrap(rawDataWrapper : util.rawDataWrapper<{[any] : any}>) : {[any] : any}
-        local unwrapped : {[any] : any} = {}
-
-        for key, dataWrapper : util.rawDataWrapper<any> in pairs(rawDataWrapper.value) do
-            if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
-                unwrapped[key] = unwrap(dataWrapper)
-            else
-                unwrapped[key] = dataWrapper.value
-            end
-        end
-
-        return unwrapped
-    end
-
-    return unwrap(self._rawDataWrapper)
+    return util.unwrap<<util.rawDataWrapper<{[T] : util.rawDataWrapper<V>}>>>(self._rawDataWrapper :: any)
 end
 
 -- dictionary methods
