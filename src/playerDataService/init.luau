@@ -393,6 +393,7 @@ module.init = function<T>(
         useMock : boolean?,
         dontReconcile : boolean?,
         leaderboardsSyncInterval : number?,
+        maxLeaderboardEntries : number?,
     }?
 ) : {
     server : {
@@ -432,7 +433,12 @@ module.init = function<T>(
 
         number.useMock = configs and configs.useMock or false
         number.processDataTemplate(dataTemplate, leaderboardsReplica)
-        task.spawn(number.syncLeaderboards, configs and configs.leaderboardsSyncInterval or 60, leaderboardsReplica)
+        task.spawn(
+            number.syncLeaderboards,
+            configs and configs.leaderboardsSyncInterval or 60,
+            configs and configs.maxLeaderboardEntries or 100,
+            leaderboardsReplica
+        )
 
         local function destroyScheduler(schedulerId : string, player : Player?)
             local function destroy(profile : profileStore.Profile<playerDataWrapper<T>>?)

@@ -46,25 +46,27 @@ module.__index = methods
 module.useMock = false
 module.leaderboardWrites = {} :: {[Player] : {[string] : {pending : {thread}, writing : boolean}}}
 
-local function getLeaderboardData(dataStore : OrderedDataStore) : {[string] : leaderboardEntry}
+local function getLeaderboardData(dataStore : OrderedDataStore, maxLeaderboardEntries : number) : {[string] : leaderboardEntry}
     local data : {[string] : leaderboardEntry} = {}
 
     local success, errmsg = pcall(function()
-        local pages = dataStore:GetSortedAsync(false, 100)
-        local accumulatedRank = 1
+        local pages = dataStore:GetSortedAsync(false, math.min(maxLeaderboardEntries, 100))
+        local entries = 0
 
         while true do
             for rank, entry in ipairs(pages:GetCurrentPage()) do
-                data[entry.key] = {
-                    rank = accumulatedRank,
-                    points = entry.value,
-                    userId = tonumber(entry.key) :: number
-                }
+                if entries < maxLeaderboardEntries then
+                    data[entry.key] = {
+                        rank = entries + 1,
+                        points = entry.value,
+                        userId = tonumber(entry.key) :: number
+                    }
 
-                accumulatedRank += 1
+                    entries += 1
+                end
             end
 
-            if not pages.IsFinished then
+            if entries < maxLeaderboardEntries and not pages.IsFinished then
                 pages:AdvanceToNextPageAsync()
             else
                 break
@@ -94,10 +96,10 @@ local function createLeaderboard(storeName : string, path : {any}) : leaderboard
     return leaderboard
 end
 
-module.syncLeaderboards = function(interval : number, leaderboardsReplica : replica.replicaServer)
+module.syncLeaderboards = function(interval : number, maxLeaderboardEntries : number, leaderboardsReplica : replica.replicaServer)
     while true do
         for dataStoreName, dataStore in pairs(dataStores) do
-            local data = getLeaderboardData(dataStore)
+            local data = getLeaderboardData(dataStore, maxLeaderboardEntries)
             local leaderboard : leaderboard = leaderboardsReplica.Data[dataStoreName]
             local changes = {}
 

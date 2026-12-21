@@ -92,6 +92,7 @@ The `configs` table supports these options.
 | `useMock` | `false` | Use temporary profile storage and skip leaderboard writes |
 | `dontReconcile` | `false` | Don't fill missing defaults |
 | `leaderboardsSyncInterval` | `60` | Seconds between leaderboard refreshes |
+| `maxLeaderboardEntries` | `100` | Maximum number of entries per leaderboard |
 
 Returns a table with the `client` and `server` APIs. Each API is only available in its matching environment; the other is `nil`.
 
