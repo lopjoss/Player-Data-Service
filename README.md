@@ -283,9 +283,9 @@ Returns a signal. Callbacks connected to it receive `(newValue, previousValue)`.
 Adds or subtracts `amount` from the current value.
 
 </details>
-<details><summary><code>GetLeaderboardAsync(): leaderboardData</code></summary>
+<details><summary><code>GetLeaderboardAsync(size: number?): {leaderboardEntry}</code></summary>
 
-Returns the cached leaderboard for a numeric field configured with `.leaderboard`. Yields if the first sync is still pending. Keys are string user IDs. Each row has numeric `userId`, `rank`, and `points` fields.
+Returns the top `size` entries as an array indexed by rank, or all entries if `size` is omitted. Each entry has numeric `userId`, `rank`, and `points` fields. Yields if the first sync is still pending.
 
 </details>
 <details><summary><code>GetLeaderboardRankAsync(): number?</code></summary>

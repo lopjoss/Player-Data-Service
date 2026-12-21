@@ -9,7 +9,7 @@ type classContent = {
     _leaderboard : leaderboard?,
 }
 export type classMethods<T, U> = {
-    GetLeaderboardAsync : (self : U) -> leaderboardData,
+    GetLeaderboardAsync : (self : U, size : number?) -> {leaderboardEntry},
     GetLeaderboardRankAsync : (self : U) -> number?,
     Increment : (self : U, amount : number) -> (),
     Decrement : (self : U, amount : number) -> (),
@@ -17,15 +17,15 @@ export type classMethods<T, U> = {
 export type publicClassType<T> = generic.publicClassType<T> & classMethods<T, publicClassType<T>>
 export type classType<T> = generic.classType<T> & classContent & classMethods<T, classType<T>>
 
-type leaderboardData = {[string] : {
+type leaderboardEntry = {
     userId : number,
     rank : number,
     points : number,
-}}
+}
 type leaderboard = {
     path : {any},
     storeName : string,
-    data : leaderboardData,
+    data : {[string] : leaderboardEntry},
     synced : boolean,
     pending : {thread},
 }
@@ -46,8 +46,8 @@ module.__index = methods
 module.useMock = false
 module.leaderboardWrites = {} :: {[Player] : {[string] : {pending : {thread}, writing : boolean}}}
 
-local function getLeaderboardData(dataStore : OrderedDataStore) : leaderboardData
-    local data : leaderboardData = {}
+local function getLeaderboardData(dataStore : OrderedDataStore) : {[string] : leaderboardEntry}
+    local data : {[string] : leaderboardEntry} = {}
 
     local success, errmsg = pcall(function()
         local pages = dataStore:GetSortedAsync(false, 100)
@@ -327,15 +327,26 @@ module.new = function<T>(
     return self
 end
 
-methods.GetLeaderboardAsync = function(self : classType<number?>) : leaderboardData
+methods.GetLeaderboardAsync = function(self : classType<number?>, size : number?) : {leaderboardEntry}
     if self._leaderboard then
+        local leaderboardData : {[string] : leaderboardEntry}
+        local ordered : {leaderboardEntry} = {}
+
         if self._leaderboard.synced then
-            return self._leaderboard.data
+            leaderboardData = self._leaderboard.data
         else
             table.insert(self._leaderboard.pending, coroutine.running())
-
-            return coroutine.yield<<(), (leaderboardData)>>()
+            
+            leaderboardData = coroutine.yield<<(), ({[string] : leaderboardEntry})>>()
         end
+
+        for _, entry in pairs(leaderboardData) do
+            if not size or entry.rank <= size then
+                ordered[entry.rank] = entry
+            end
+        end
+        
+        return ordered
     else
         error("No leaderboard found, are you sure its template value is correctly configured?")
     end
