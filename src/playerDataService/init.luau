@@ -3,23 +3,18 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local DataStoreService = game:GetService("DataStoreService")
 
-local number = require("@self/fields/number")
 local util = require("@self/util")
-local generic = require("@self/fields/generic")
-local boolean = require("@self/fields/boolean")
-local table_ = require("@self/fields/table")
-local optionalTableWrapper = require("@self/fields/optionalTableWrapper")
 local replica = require("./Replica")
+local handler = require("@self/handler")
 
-type stringClassType<T = string> = generic.publicClassType<T>
-type numberClassType<T = number> = number.publicClassType<T>
-type booleanClassType<T = boolean> = boolean.publicClassType<T>
-type genericClassType<T> = generic.publicClassType<T>
-type optionalTableWrapperClassType<T, U> = optionalTableWrapper.publicClassType<T, U>
-type tableClassType<T, U, V> = table_.publicClassType<T, U, V>
+type numberClassType<T = number> = handler.numberClassType<T>
+type booleanClassType<T = boolean> = handler.booleanClassType<T>
+type genericClassType<T> = handler.genericClassType<T>
+type optionalTableWrapperClassType<T, U> = handler.optionalTableWrapperClassType<T, U>
+type tableClassType<T, U, V> = handler.tableClassType<T, U, V>
 
 type rawDataWrapper<T, U = string?> = util.rawDataWrapper<T, U>
-type leaderboardWrapper<T> = number.leaderboardWrapper<T>
+type leaderboardWrapper<T> = handler.leaderboardWrapper<T>
 
 type schedulerOp = {
     method : string,
@@ -33,7 +28,6 @@ type scheduler = {
     creationTime : number,
     delay : number,
     ops : {schedulerOp},
-    useOptionalTableWrapperInnerClass : boolean?,
 }
 
 type playerDataWrapper<T> = {
@@ -44,69 +38,44 @@ type playerDataWrapper<T> = {
 
 type unwrap<T> = util.unwrap<T>
 
-type function transformPlayerDataField(type : type) : type
-    if type:is("union") then
-        type = type:components()[1]
-    end
+type function transformPlayerDataFieldUDTF(type : type) : type
+    local components = type:is("union") and type:components()
+    local optionalWrapper = components and components[2]
+    local optionalType = optionalWrapper and optionalWrapper:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
 
-    if type:is("number") then
-        return numberClassType()
-    elseif type:is("string") then
-        return stringClassType()
-    elseif type:is("boolean") then
-        return booleanClassType()
-    elseif type:is("any") then
+    type = components and components[1] or type
+
+    if type:is("number") or optionalType and optionalType:value() == "number" then
+        return numberClassType(optionalType and types.optional(types.number) or types.number)
+    elseif type:is("string") or optionalType and optionalType:value() == "string" then
+        return genericClassType(optionalType and types.optional(types.string) or types.string)
+    elseif type:is("boolean") or optionalType and optionalType:value() == "boolean" then
+        return booleanClassType(optionalType and types.optional(types.boolean) or types.boolean)
+    elseif type:is("any") or optionalType and optionalType:value() == "any" then
         return genericClassType(types.any)
     elseif type:is("table") then
         local indexer = type:readindexer()
-        local optionalType = type:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
 
-        if indexer then
-            if indexer.index:is("number") then
-                return tableClassType(
-                    types.number,
-                    indexer.result,
-                    transformPlayerDataField(indexer.result)
-                )
-            else
-                return tableClassType(
-                    indexer.index,
-                    indexer.result,
-                    transformPlayerDataField(indexer.result)
-                )
-            end
-        elseif optionalType then
-            local rawType = type:readproperty(types.singleton("value"))
-
-            if rawType then
-                if rawType:is("number") then
-                    return numberClassType(types.optional(types.number))
-                elseif rawType:is("string") then
-                    return stringClassType(types.optional(types.string))
-                elseif rawType:is("boolean") then
-                    return booleanClassType(types.optional(types.boolean))
-                elseif rawType:is("any") then
-                    return genericClassType(types.any)
-                elseif rawType:is("table") then
-                    return optionalTableWrapperClassType(
-                        rawType,
-                        transformPlayerDataField(rawType)
-                    )
-                else
-                    error(`Unsupported type {rawType}?`)
-                end
-            else
-                error("No value found in wrapper")
-            end
+        if optionalType then
+            return optionalTableWrapperClassType(
+                type,
+                transformPlayerDataFieldUDTF(type)
+            )
+        elseif indexer then
+            return tableClassType(
+                indexer.index,
+                transformPlayerDataFieldUDTF(indexer.result),
+                indexer.result
+            )
         else
-            local self = types.newtable()
+            local result = types.newtable()
 
-            self:setproperty(
-                types.singleton("GetRawValue"),
-                types.newfunction({head = {self}}, {head = {unwrap(type)}})
+            result:setproperty(
+                types.singleton("GetRawTable"),
+                types.newfunction({head = {result}}, {head = {unwrap(type)}})
             )
 
-            return types.intersectionof(self, transformPlayerDataUDTF(type))
+            return types.intersectionof(result, transformPlayerDataUDTF(type))
         end
     else
         error(`Unsupported type {type}`)
@@ -120,7 +89,7 @@ type function transformPlayerDataUDTF(write : type) : type
 
 	for key, value in pairs(write:properties()) do
 		if value.read then
-			write:setproperty(key, transformPlayerDataField(value.read))
+			write:setproperty(key, transformPlayerDataFieldUDTF(value.read))
 		end
 	end
 
@@ -135,8 +104,7 @@ export type function processSchema(write : type) : type
 	local function imp(write : type, indexedTableOnPath : boolean?) : type
         assert(write:is("table"), "expected a table type")
 
-        local function getProcessedType(type : type) : type?
-            local processedType : type?
+        local function getProcessedType(type : type) : type
             local typeIsNumber = type:is("number")
 
             if type:is("union") then
@@ -146,22 +114,12 @@ export type function processSchema(write : type) : type
                     local inner = components[1]
 
                     if inner:is("table") then
-                        local indexer = inner:readindexer()
-
-                        if indexer and indexer.result and indexer.result:is("union") then
-                            local components = indexer.result:components()
-
-                            if #components == 2 and components[#components]:is("nil") then
-                                error("Cannot make the value of an indexed table optional")
-                            end
-                        end
-
                         inner = imp(inner, indexedTableOnPath)
                     end
 
                     typeIsNumber = inner:is("number")
-                    processedType = types.unionof(
-                        rawDataWrapper(inner, tagOf(inner)),
+                    type = types.unionof(
+                        inner,
                         rawDataWrapper(types.singleton(nil), tagOf(inner))
                     )
                 else
@@ -169,10 +127,7 @@ export type function processSchema(write : type) : type
                 end
             end
 
-            return typeIsNumber and not indexedTableOnPath and types.unionof(
-                processedType or type,
-                leaderboardWrapper(processedType or type)
-            ) or processedType or nil
+            return typeIsNumber and not indexedTableOnPath and types.unionof(type, leaderboardWrapper(type)) or type
         end
 
         local indexer = write:readindexer()
@@ -182,9 +137,9 @@ export type function processSchema(write : type) : type
 
             local processedType = getProcessedType(indexer.result)
 
-            if processedType then
-                write:setindexer(indexer.index, processedType)
-            elseif indexer.result:is("table") then
+            write:setindexer(indexer.index, processedType)
+
+            if indexer.result:is("table") then
                 write:setindexer(indexer.index, imp(indexer.result, indexedTableOnPath))
             end
         end
@@ -193,10 +148,10 @@ export type function processSchema(write : type) : type
             if value.read then
                 local processedType = getProcessedType(value.read)
 
-                if processedType then
-                    write:setproperty(key, nil)
-                    write:setreadproperty(key, processedType)
-                elseif value.read:is("table") then
+                write:setproperty(key, nil)
+                write:setreadproperty(key, processedType)
+
+                if value.read:is("table") then
                     write:setproperty(key, imp(value.read, indexedTableOnPath))
                 end
             end
@@ -215,51 +170,36 @@ local function transformPlayerDataField(
     key : any,
     replicaContext : util.replicaContext,
     playerDataWrapper : playerDataWrapper<any>?,
-    parent : util.dataHandler?
-) : (any, util.rawDataWrapper<any>)
+    parent : handler.classType?
+) : (handler.classType, util.rawDataWrapper<any>)
     local rawDataWrapper : util.rawDataWrapper<any> = type(value) == "table" and value.__PDS_ID and value or {
         value = type(value) == "table" and table.clone(value) or value,
         __PDS_ID = HttpService:GenerateGUID(false),
     }
+    local isTable = typeof(rawDataWrapper.value) == "table" and rawDataWrapper.__PDS_OPTIONAL_TYPE ~= "any"
 
-    if rawDataWrapper.__PDS_OPTIONAL_TYPE == "any" then
-        return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
-    else
-        if type(rawDataWrapper.value) == "number" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "number" then
-            return number.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper, playerDataWrapper and playerDataWrapper.failedLDDeletions), rawDataWrapper
-        elseif type(rawDataWrapper.value) == "string" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "string" then
-            return generic.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
-        elseif type(rawDataWrapper.value) == "boolean" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "boolean" then
-            return boolean.new(rawDataWrapper.value, replicaContext, key, parent, rawDataWrapper), rawDataWrapper
-        elseif type(rawDataWrapper.value) == "table" or rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
-            local tableDataHandler : table_.classType<any, any, any>?
-            local wrapperDataHandler : any?
+    local fieldHandler = handler.new(
+        isTable and {} or rawDataWrapper.value,
+        replicaContext,
+        key,
+        parent,
+        rawDataWrapper,
+        function(value : any, key : any, parent : any)
+            return transformPlayerDataField(value, key, replicaContext, playerDataWrapper, parent)
+        end,
+        playerDataWrapper and playerDataWrapper.failedLDDeletions
+    )
 
-            local function transformChild(value : any, key : any, parent : any)
-                return transformPlayerDataField(value, key, replicaContext, playerDataWrapper, parent)
-            end
-    
-            if rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
-                tableDataHandler = rawDataWrapper.value and table_.new({}, transformChild, replicaContext, key, parent, rawDataWrapper)
-                wrapperDataHandler = optionalTableWrapper.new(tableDataHandler, transformChild, replicaContext, key, parent, rawDataWrapper)
-            else
-                tableDataHandler = table_.new({}, transformChild, replicaContext, key, parent, rawDataWrapper)
-            end
-    
-            if tableDataHandler then
-                for key, value in pairs(rawDataWrapper.value) do
-                    local dataHandler, rawDataWrapperChild = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, tableDataHandler)
-    
-                    tableDataHandler._table[key] = dataHandler
-                    rawDataWrapper.value[key] = rawDataWrapperChild
-                end
-            end
-    
-            return wrapperDataHandler or tableDataHandler, rawDataWrapper
+    if isTable then
+        for key, value in pairs(rawDataWrapper.value) do
+            local handler, rawDataWrapperChild = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, fieldHandler)
+
+            fieldHandler._value[key] = handler
+            rawDataWrapper.value[key] = rawDataWrapperChild
         end
     end
 
-    error(`Unsupported type {type(rawDataWrapper.value)}`)
+    return fieldHandler, rawDataWrapper
 end
 
 local function transformPlayerData<T>(data : T, replicaContext : util.replicaContext, playerDataWrapper : playerDataWrapper<any>?) : transformPlayerDataUDTF<T>
@@ -268,9 +208,7 @@ local function transformPlayerData<T>(data : T, replicaContext : util.replicaCon
     local result = {}
 
     for key, value in pairs(data) do
-        local dataHandler = transformPlayerDataField(value, key, replicaContext, playerDataWrapper)
-
-        result[key] = dataHandler
+        result[key] = transformPlayerDataField(value, key, replicaContext, playerDataWrapper)
     end
 
     return result :: transformPlayerDataUDTF<T>
@@ -361,15 +299,47 @@ local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : an
     return data
 end
 
-module.optional = function<T>(value : T) : util.rawDataWrapper<T, tagOf<T>>
-    return {
-        value = value,
-        __PDS_ID = HttpService:GenerateGUID(false),
-        __PDS_OPTIONAL_TYPE = typeof(value) :: tagOf<T>,
-    }
+local function getDataHandlerFromPath(start : handler.classType, path : {any}) : handler.classType
+    local field = start
+
+    local function findDataHandlerFromId(handlers : {[any] : handler.classType}, id : string) : handler.classType
+        local field : handler.classType
+
+        for _, handler in pairs(handlers) do
+            if handler._rawDataWrapper.__PDS_ID == id then
+                field = handler
+
+                break
+            end
+        end
+
+        if field then
+            return field
+        else
+            error(`Could not find table data handler with given id`)
+        end
+    end
+    
+    for _, key in ipairs(path) do
+        local table_ : {[any] : handler.classType}? = field :: any
+        
+        if field._rawDataWrapper then
+            local _, handlerTable = field:_IsTable()
+
+            table_ = handlerTable
+        end
+
+        if table_ then
+            field = table_[key] or findDataHandlerFromId(table_, key)
+        else
+            error("Data field on path has been set to nil")
+        end
+    end
+
+    return field
 end
 
-module.emptyOptional = function<T>(
+module.optional = function<T>(
     typeName : T & ("number" | "string" | "boolean" | "table" | "any")
 ) : util.rawDataWrapper<nil, T>
     return {
@@ -398,18 +368,16 @@ module.init = function<T>(
 ) : {
     server : {
         getPlayerDataAsync : (player : Player) -> transformPlayerDataUDTF<T>,
-        createScheduler : <T>(dataHandler : T, delay : number) -> (T, string),
+        createScheduler : <T>(handler : T & handler.classType, delay : number) -> (T, string),
         destroyScheduler : (schedulerId : string, player : Player?) -> (),
         optional : typeof(module.optional),
-        emptyOptional : typeof(module.emptyOptional),
-        onLeaderboardsSync : typeof(number.onLeaderboardsSync),
+        onLeaderboardsSync : typeof(handler.onLeaderboardsSync),
         getOfflineDataAsync : (userId : number) -> unwrap<T>,
     },
     client : {
         getPlayerDataAsync : () -> transformPlayerDataUDTF<T>,
         optional : typeof(module.optional),
-        emptyOptional : typeof(module.emptyOptional),
-        onLeaderboardsSync : typeof(number.onLeaderboardsSync),
+        onLeaderboardsSync : typeof(handler.onLeaderboardsSync),
     },
 }
     if RunService:IsServer() then
@@ -432,10 +400,10 @@ module.init = function<T>(
             Token = replicaServer.Token("leaderboards") :: any,
         })
 
-        number.useMock = configs and configs.useMock or false
-        number.processDataTemplate(dataTemplate, leaderboardsReplica)
+        handler.useMock = configs and configs.useMock or false
+        handler.initLeaderboards(dataTemplate, leaderboardsReplica)
         task.spawn(
-            number.syncLeaderboards,
+            handler.syncLeaderboards,
             configs and configs.leaderboardsSyncInterval or 60,
             configs and configs.maxLeaderboardEntries or 100,
             leaderboardsReplica
@@ -477,23 +445,13 @@ module.init = function<T>(
                 local scheduler = profile.Data.schedulers[schedulerId]
 
                 if scheduler then
-                    local success, dataHandler : any = pcall(util.getDataHandlerFromPath, data, scheduler.path)
+                    local success, handler : handler.classType = pcall(getDataHandlerFromPath, data, scheduler.path)
 
                     if success then
-                        if scheduler.useOptionalTableWrapperInnerClass then
-                            dataHandler = scheduler.useOptionalTableWrapperInnerClass and rawget(dataHandler, "_tableClass")
-
-                            if not dataHandler then
-                                destroyScheduler(schedulerId)
-
-                                error("Failed to complete scheduled operation: inner table data handler has been set to nil")
-                            end
-                        end
-                        
                         while #scheduler.ops > 0 do
                             local op = scheduler.ops[1]
                             
-                            dataHandler[op.method](dataHandler, table.unpack(op.values))
+                            ;(handler :: any)[op.method](handler, table.unpack(op.values))
     
                             table.remove(scheduler.ops, 1)
                         end
@@ -502,28 +460,26 @@ module.init = function<T>(
                     else
                         destroyScheduler(schedulerId, player)
 
-                        error(`Failed to complete scheduled operation: {dataHandler}`)
+                        error(`Failed to complete scheduled operation: {handler}`)
                     end
                 end
             end
         end
 
-        local function createScheduler<T>(dataHandler : T, delay : number) : (T, string)
-            local path, replicaContext = util.solvePath(dataHandler, true)
+        local function createScheduler<T>(handler : T & handler.classType, delay : number) : (T, string)
+            local path, replicaContext = handler:_SolvePath(true)
             
             if replicaContext.type == "server" then
                 local profile = profiles[replicaContext.player]
                 
                 if profile then
                     if profile:IsActive() then
-                        local resolvedDataHandler : any = util.getDataHandlerFromPath(playerData[replicaContext.player], path)
                         local schedulerId = HttpService:GenerateGUID(false)
                         local scheduler : scheduler = {
                             path = path,
                             creationTime = workspace:GetServerTimeNow(),
                             delay = delay,
                             ops = {},
-                            useOptionalTableWrapperInnerClass = rawget(resolvedDataHandler :: any, "_tableClass") == dataHandler or nil
                         }
 
                         profile.Data.schedulers[schedulerId] = scheduler
@@ -630,7 +586,7 @@ module.init = function<T>(
 
                         leaderboardsReplica:Unsubscribe(player)
 
-                        number.cleanUpPlayerLeaderboardWrites(player)
+                        handler.cleanUpPlayerLeaderboardWrites(player)
 
                         if thread then
                             task.spawn(thread)
@@ -675,7 +631,7 @@ module.init = function<T>(
                             replica:Subscribe(player)
                             leaderboardsReplica:Subscribe(player)
     
-                            number.initPlayerLeaderboardWrites(player, leaderboardsReplica)
+                            handler.initPlayerLeaderboardWrites(player, leaderboardsReplica)
 
                             data = transformPlayerData(profile.Data.data, util.createReplicaContext(replica, leaderboardsReplica, player), profile.Data)
     
@@ -693,7 +649,7 @@ module.init = function<T>(
                             for _, storeName in ipairs(profile.Data.failedLDDeletions) do
                                 task.spawn(function()
                                     local dataStore = DataStoreService:GetOrderedDataStore(storeName)
-                                    local success = number.writeLeaderboard(player, dataStore, storeName)
+                                    local success = handler.writeLeaderboard(player, dataStore, storeName)
     
                                     if success then
                                         local index = table.find(profile.Data.failedLDDeletions, storeName)
@@ -757,8 +713,7 @@ module.init = function<T>(
                 createScheduler = createScheduler,
                 destroyScheduler = destroyScheduler,
                 optional = module.optional,
-                emptyOptional = module.emptyOptional,
-                onLeaderboardsSync = number.onLeaderboardsSync,
+                onLeaderboardsSync = handler.onLeaderboardsSync,
                 getOfflineDataAsync = getOfflineDataAsync,
             },
             client = nil :: any,
@@ -805,7 +760,7 @@ module.init = function<T>(
         replicaClient.OnNew("leaderboards", function(replica)
             leaderboardsReplica = replica
 
-            number.initClientLeaderboardsSyncListener(replica)
+            handler.initClientLeaderboardsSyncListener(replica)
 
             for _, v in ipairs(waitingOnLeaderboardsReplica) do
                 task.spawn(v, replica)
@@ -827,8 +782,7 @@ module.init = function<T>(
             client = {
                 getPlayerDataAsync = getPlayerDataAsync,
                 optional = module.optional,
-                emptyOptional = module.emptyOptional,
-                onLeaderboardsSync = number.onLeaderboardsSync,
+                onLeaderboardsSync = handler.onLeaderboardsSync,
             },
         }
     end

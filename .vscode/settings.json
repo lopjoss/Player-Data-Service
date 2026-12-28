@@ -1,5 +1,6 @@
 {
     "luau-lsp.fflags.override": {
-        "LuauTarjanChildLimit": "100000"
+        "LuauTarjanChildLimit": "200000",
+        "LuauTypeInferIterationLimit": "200000"
     }
 }

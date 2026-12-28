@@ -4,7 +4,7 @@ local playerDataService = require(game.ReplicatedStorage.PlayerDataService).serv
 
 Players.PlayerAdded:Connect(function(player)
 	local data = playerDataService.getPlayerDataAsync(player)
-	local pet = data.pets:Insert({
+	local pet = data.pets:InsertInArray({
 		name = "Cat",
 		scale = 1,
 		mutations = {}
@@ -12,6 +12,6 @@ Players.PlayerAdded:Connect(function(player)
 
 	task.wait(2)
 
-	pet.mutations:Insert("Lava")
-	pet.mutations:Insert("T-T")
+	pet.mutations:InsertInArray("Lava")
+	pet.mutations:InsertInArray("T-T")
 end)
