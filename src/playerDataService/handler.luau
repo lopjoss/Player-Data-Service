@@ -655,7 +655,12 @@ module.Toggle = function<T, U, V, W, X>(self : classType<T, U, V, W, X>)
 end
 
 module._IsTable = function<T, U, V, W, X>(self : classType<T, U, V, W, X>) : (boolean, {[V] : W}?)
-    local table_ = (typeof(self._value) == "table" and self._value or nil) :: {[V] : W}?
+    local table_ = (
+        typeof(self._value) == "table"
+        and not self._rawDataWrapper.__PDS_IS_COMPOSITE
+        and self._value
+        or nil
+    ) :: {[V] : W}?
 
     if table_ or self._rawDataWrapper.__PDS_OPTIONAL_TYPE == "table" then
         return true, table_

@@ -13,7 +13,7 @@ type genericClassType<T> = handler.genericClassType<T>
 type optionalTableWrapperClassType<T, U> = handler.optionalTableWrapperClassType<T, U>
 type tableClassType<T, U, V> = handler.tableClassType<T, U, V>
 
-type rawDataWrapper<T, U = string?> = util.rawDataWrapper<T, U>
+type rawDataWrapper<T, U = string?, V = boolean?> = util.rawDataWrapper<T, U, V>
 type leaderboardWrapper<T> = handler.leaderboardWrapper<T>
 
 type schedulerOp = {
@@ -39,44 +39,50 @@ type playerDataWrapper<T> = {
 type unwrap<T> = util.unwrap<T>
 
 type function transformPlayerDataFieldUDTF(type : type) : type
-    local components = type:is("union") and type:components()
-    local optionalWrapper = components and components[2]
-    local optionalType = optionalWrapper and optionalWrapper:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+    local isComposite = type:is("table") and type:readproperty(types.singleton("__PDS_IS_COMPOSITE"))
 
-    type = components and components[1] or type
+    if not isComposite then
+        local components = type:is("union") and type:components()
+        local optionalWrapper = components and components[2]
+        local optionalType = optionalWrapper and optionalWrapper:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
 
-    if type:is("number") or optionalType and optionalType:value() == "number" then
-        return numberClassType(optionalType and types.optional(types.number) or types.number)
-    elseif type:is("string") or optionalType and optionalType:value() == "string" then
-        return genericClassType(optionalType and types.optional(types.string) or types.string)
-    elseif type:is("boolean") or optionalType and optionalType:value() == "boolean" then
-        return booleanClassType(optionalType and types.optional(types.boolean) or types.boolean)
-    elseif type:is("table") then
-        local indexer = type:readindexer()
+        type = components and components[1] or type 
 
-        if optionalType then
-            return optionalTableWrapperClassType(
-                type,
-                transformPlayerDataFieldUDTF(type)
-            )
-        elseif indexer then
-            return tableClassType(
-                indexer.index,
-                transformPlayerDataFieldUDTF(indexer.result),
-                indexer.result
-            )
+        if type:is("number") or optionalType and optionalType:value() == "number" then
+            return numberClassType(optionalType and types.optional(types.number) or types.number)
+        elseif type:is("string") or optionalType and optionalType:value() == "string" then
+            return genericClassType(optionalType and types.optional(types.string) or types.string)
+        elseif type:is("boolean") or optionalType and optionalType:value() == "boolean" then
+            return booleanClassType(optionalType and types.optional(types.boolean) or types.boolean)
+        elseif type:is("table") then
+            local indexer = type:readindexer()
+
+            if optionalType then
+                return optionalTableWrapperClassType(
+                    type,
+                    transformPlayerDataFieldUDTF(type)
+                )
+            elseif indexer then
+                return tableClassType(
+                    indexer.index,
+                    transformPlayerDataFieldUDTF(indexer.result),
+                    indexer.result
+                )
+            else
+                local result = types.newtable()
+
+                result:setproperty(
+                    types.singleton("GetRawTable"),
+                    types.newfunction({head = {result}}, {head = {unwrap(type)}})
+                )
+
+                return types.intersectionof(result, transformPlayerDataUDTF(type))
+            end
         else
-            local result = types.newtable()
-
-            result:setproperty(
-                types.singleton("GetRawTable"),
-                types.newfunction({head = {result}}, {head = {unwrap(type)}})
-            )
-
-            return types.intersectionof(result, transformPlayerDataUDTF(type))
+            error(`Unsupported type {type}`)
         end
     else
-        error(`Unsupported type {type}`)
+        return genericClassType(type:readproperty(types.singleton("value")))
     end
 end
 
@@ -104,11 +110,17 @@ export type function processSchema(write : type) : type
 
         local function getProcessedType(type : type) : type
             local typeIsNumber = type:is("number")
+            local isUnion = type:is("union")
 
-            if type:is("union") then
+            if isUnion or type:is("intersection") then
                 local components = type:components()
 
-                if #components == 2 and components[#components]:is("nil") then
+                if 
+                    isUnion and #components == 2
+                    and components[2]:is("nil")
+                    and not components[1]:is("union")
+                    and not components[1]:is("intersection")
+                then
                     local inner = components[1]
 
                     if inner:is("table") then
@@ -121,7 +133,12 @@ export type function processSchema(write : type) : type
                         rawDataWrapper(types.singleton(nil), tagOf(inner))
                     )
                 else
-                    error("Unions are not supported")
+                    local compositeWrapper : type = types.copy(
+                        rawDataWrapper(type, types.optional(types.string), types.singleton(true))
+                    )
+                    compositeWrapper:setwriteproperty(types.singleton("value"), nil)
+
+                    return compositeWrapper
                 end
             end
 
@@ -155,6 +172,10 @@ export type function processSchema(write : type) : type
             end
         end
 
+        if write:is("union") or write:is("intersection") then
+            write = getProcessedType(write)
+        end
+
         return write
     end
 
@@ -174,7 +195,7 @@ local function transformPlayerDataField(
         value = type(value) == "table" and table.clone(value) or value,
         __PDS_ID = HttpService:GenerateGUID(false),
     }
-    local isTable = typeof(rawDataWrapper.value) == "table"
+    local isTable = typeof(rawDataWrapper.value) == "table" and not rawDataWrapper.__PDS_IS_COMPOSITE
 
     local fieldHandler = handler.new(
         isTable and {} or rawDataWrapper.value,
@@ -228,39 +249,48 @@ local function deepCopy<T>(data : T) : T
     return result :: T
 end
 
-local function reconcile(data : {[any] : any}, template : {[any] : any}, skipIndices : {any}?, dontWrap : boolean?) : {[any] : any}
+local function reconcilePlayerData(data : {[any] : any}, template : {[any] : any}, write : boolean) : {[any] : any}
     for key, value in pairs(template) do
-        if not skipIndices or not table.find(skipIndices, key) then
-            if not dontWrap then
-                local templateWrapper : rawDataWrapper<any>? = type(value) == "table" and value.__PDS_ID and value
-                local templateValue = if templateWrapper then templateWrapper.value else value
-                local dataWrapper : rawDataWrapper<any> = data[key] or {
-                    value = if type(templateValue) == "table" and not templateWrapper
-                            then {}
-                            elseif type(templateValue) == "table"
-                            then deepCopy(templateValue)
-                            else templateValue,
-                    __PDS_ID = HttpService:GenerateGUID(false),
-                    __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil
-                }
+        local templateWrapper : rawDataWrapper<any>? = type(value) == "table" and value.__PDS_ID and value
+        local templateValue = if templateWrapper then templateWrapper.value else value
+        local dataWrapper : rawDataWrapper<any>? = data[key] or if write then {
+            value = if type(templateValue) == "table" and not templateWrapper
+                    then {}
+                    elseif type(templateValue) == "table"
+                    then deepCopy(templateValue)
+                    else templateValue,
+            __PDS_ID = HttpService:GenerateGUID(false),
+            __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil,
+            __PDS_IS_COMPOSITE = templateWrapper and templateWrapper.__PDS_IS_COMPOSITE or nil,
+        } else nil
 
-                if templateWrapper then
-                    dataWrapper.__PDS_OPTIONAL_TYPE = templateWrapper.__PDS_OPTIONAL_TYPE
-                end
+        if dataWrapper and templateWrapper then
+            dataWrapper.__PDS_OPTIONAL_TYPE = templateWrapper.__PDS_OPTIONAL_TYPE
+            dataWrapper.__PDS_IS_COMPOSITE = templateWrapper.__PDS_IS_COMPOSITE
+        end
 
-                if type(templateValue) == "table" and type(dataWrapper.value) == "table" then
-                    reconcile(dataWrapper.value :: {[any] : any}, templateValue, nil, dontWrap)
-                end
+        if 
+            dataWrapper and not dataWrapper.__PDS_IS_COMPOSITE
+            and type(templateValue) == "table" and type(dataWrapper.value) == "table"
+        then
+            reconcilePlayerData(dataWrapper.value :: {[any] : any}, templateValue, write)
+        end
 
-                data[key] = dataWrapper
-            else
-                if data[key] == nil then
-                    data[key] = if type(value) == "table" then {} else value
-                end
+        data[key] = dataWrapper
+    end
 
-                if type(value) == "table" then
-                    reconcile(data[key], value, nil, dontWrap)
-                end
+    return data
+end
+
+local function reconcilePlayerDataWrapper(data : {[any] : any}, template : {[any] : any}) : {[any] : any}
+    for key, value in pairs(template) do
+        if key ~= "data" then
+            if data[key] == nil then
+                data[key] = if type(value) == "table" then {} else value
+            end
+
+            if type(value) == "table" then
+                reconcilePlayerDataWrapper(data[key], value)
             end
         end
     end
@@ -268,7 +298,7 @@ local function reconcile(data : {[any] : any}, template : {[any] : any}, skipInd
     return data
 end
 
-local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : any}?) : {[any] : util.rawDataWrapper<any>}
+local function wrapPlayerData(data : {[any] : any}, template : {[any] : any}?) : {[any] : util.rawDataWrapper<any>}
     for key, value in pairs(data) do
         local templateValue = template and template[key]
         local templateWrapper : util.rawDataWrapper<any>? = templateValue and type(templateValue) == "table" and templateValue.__PDS_ID and templateValue
@@ -276,11 +306,13 @@ local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : an
         local templateWrapperValue = if templateWrapper then templateWrapper.value else templateValue
 
         if not dataWrapper then
-            dataWrapper = {
+            local newWrapper : util.rawDataWrapper<any> = {
                 value = value,
                 __PDS_ID = HttpService:GenerateGUID(false),
                 __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil,
             }
+
+            dataWrapper = newWrapper
         else
             dataWrapper = dataWrapper
         end
@@ -288,7 +320,13 @@ local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : an
         data[key] = dataWrapper
 
         if type(dataWrapper.value) == "table" then
-            wrapPlayerDataFields(dataWrapper.value, templateWrapperValue)
+            if not dataWrapper.__PDS_IS_COMPOSITE and (not templateWrapper or not templateWrapper.__PDS_IS_COMPOSITE) then
+                wrapPlayerData(dataWrapper.value, templateWrapperValue)
+            elseif not dataWrapper.__PDS_IS_COMPOSITE and templateWrapper and templateWrapper.__PDS_IS_COMPOSITE then
+                wrapPlayerData(dataWrapper.value)
+    
+                dataWrapper.value = util.unwrap<<{}>>(dataWrapper.value)
+            end
         end
     end
 
@@ -335,6 +373,14 @@ local function getDataHandlerFromPath(start : handler.classType, path : {any}) :
     return field
 end
 
+module.composite = function<T>(rawDataValue : T) : util.rawDataWrapper<T, string?, true>
+    return {
+        value = rawDataValue,
+        __PDS_ID = HttpService:GenerateGUID(false),
+        __PDS_IS_COMPOSITE = true,
+    }
+end
+
 module.optional = function<T>(
     typeName : T & ("number" | "string" | "boolean" | "table")
 ) : util.rawDataWrapper<nil, T>
@@ -369,11 +415,13 @@ module.init = function<T>(
         optional : typeof(module.optional),
         onLeaderboardsSync : typeof(handler.onLeaderboardsSync),
         getOfflineDataAsync : (userId : number) -> unwrap<T>,
+        composite : typeof(module.composite),
     },
     client : {
         getPlayerDataAsync : () -> transformPlayerDataUDTF<T>,
         optional : typeof(module.optional),
         onLeaderboardsSync : typeof(handler.onLeaderboardsSync),
+        composite : typeof(module.composite),
     },
 }
     if RunService:IsServer() then
@@ -569,12 +617,9 @@ module.init = function<T>(
 
                     profile:AddUserId(player.UserId)
                     
-                    wrapPlayerDataFields(profile.Data.data, defaultPlayerData.data)
-
-                    if not configs or not configs.dontReconcile then
-                        reconcile(profile.Data :: any, defaultPlayerData :: any, {"data"}, true)
-                        reconcile(profile.Data.data, defaultPlayerData.data)
-                    end
+                    wrapPlayerData(profile.Data.data, defaultPlayerData.data)
+                    reconcilePlayerDataWrapper(profile.Data :: any, defaultPlayerData :: any)
+                    reconcilePlayerData(profile.Data.data, defaultPlayerData.data, not (configs and configs.dontReconcile))
 
                     profile.OnSessionEnd:Connect(function()
                         playerData[player] = nil
@@ -711,6 +756,7 @@ module.init = function<T>(
                 optional = module.optional,
                 onLeaderboardsSync = handler.onLeaderboardsSync,
                 getOfflineDataAsync = getOfflineDataAsync,
+                composite = module.composite,
             },
             client = nil :: any,
         }
@@ -779,6 +825,7 @@ module.init = function<T>(
                 getPlayerDataAsync = getPlayerDataAsync,
                 optional = module.optional,
                 onLeaderboardsSync = handler.onLeaderboardsSync,
+                composite = module.composite,
             },
         }
     end

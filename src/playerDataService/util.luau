@@ -4,10 +4,11 @@ local replica = require("../Replica")
 
 local module = {}
 
-export type rawDataWrapper<T, U = string?> = {
+export type rawDataWrapper<T, U = string?, V = boolean?> = {
     value : T,--rawDataWrapper<T>,
     __PDS_ID : string,
     __PDS_OPTIONAL_TYPE : U,
+    __PDS_IS_COMPOSITE : V,
 }
 export type replicaContext = {
     type : "server",
@@ -22,18 +23,24 @@ export type replicaContext = {
 }
 
 export type function unwrap(type : type) : type
-    local function getUnwrapped(value : type, recursive : boolean?) : type
-        local components = value:is("union") and value:components()
-        local optionalWrapper = components and components[2]
-        local optionalType = optionalWrapper and optionalWrapper:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
+    local function getUnwrapped(type : type, recursive : boolean?) : type
+        local isComposite = type:is("table") and type:readproperty(types.singleton("__PDS_IS_COMPOSITE"))
 
-        value = components and components[1] or value
+        if not isComposite then
+            local components = type:is("union") and type:components()
+            local optionalWrapper = components and components[2]
+            local optionalType = optionalWrapper and optionalWrapper:readproperty(types.singleton("__PDS_OPTIONAL_TYPE"))
 
-        if recursive and value:is("table") then
-            value = unwrap(value)
+            type = components and components[1] or type
+
+            if recursive and type:is("table") then
+                type = unwrap(type)
+            end
+
+            return optionalType and types.optional(type) or type
+        else
+            return type:readproperty(types.singleton("value")) :: type
         end
-
-        return optionalType and types.optional(value) or value
     end
 
     local write = getUnwrapped(types.copy(type))
@@ -52,14 +59,14 @@ export type function unwrap(type : type) : type
     return write
 end
 
-module.unwrap = function<T>(rawDataWrapper : {[any] : any}) : unwrap<T>
+module.unwrap = function<T>(rawDataWrapper : rawDataWrapper<{[any] : any}>) : unwrap<T>
     local unwrapped : any = {}
 
-    for key, dataWrapper in pairs(rawDataWrapper.__PDS_ID and rawDataWrapper.value or rawDataWrapper) do
-        if type(dataWrapper.value) == "table" then
-            unwrapped[key] = module.unwrap<<{}>>(dataWrapper)
+    for key, rawDataWrapper : rawDataWrapper<any> in pairs(rawDataWrapper.__PDS_ID and rawDataWrapper.value or rawDataWrapper) do
+        if type(rawDataWrapper.value) == "table" and not rawDataWrapper.__PDS_IS_COMPOSITE then
+            unwrapped[key] = module.unwrap<<{}>>(rawDataWrapper)
         else
-            unwrapped[key] = dataWrapper.value
+            unwrapped[key] = rawDataWrapper.value
         end
     end
 
