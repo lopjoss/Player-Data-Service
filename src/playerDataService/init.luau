@@ -51,8 +51,6 @@ type function transformPlayerDataFieldUDTF(type : type) : type
         return genericClassType(optionalType and types.optional(types.string) or types.string)
     elseif type:is("boolean") or optionalType and optionalType:value() == "boolean" then
         return booleanClassType(optionalType and types.optional(types.boolean) or types.boolean)
-    elseif type:is("any") or optionalType and optionalType:value() == "any" then
-        return genericClassType(types.any)
     elseif type:is("table") then
         local indexer = type:readindexer()
 
@@ -176,7 +174,7 @@ local function transformPlayerDataField(
         value = type(value) == "table" and table.clone(value) or value,
         __PDS_ID = HttpService:GenerateGUID(false),
     }
-    local isTable = typeof(rawDataWrapper.value) == "table" and rawDataWrapper.__PDS_OPTIONAL_TYPE ~= "any"
+    local isTable = typeof(rawDataWrapper.value) == "table"
 
     local fieldHandler = handler.new(
         isTable and {} or rawDataWrapper.value,
@@ -237,9 +235,7 @@ local function reconcile(data : {[any] : any}, template : {[any] : any}, skipInd
                 local templateWrapper : rawDataWrapper<any>? = type(value) == "table" and value.__PDS_ID and value
                 local templateValue = if templateWrapper then templateWrapper.value else value
                 local dataWrapper : rawDataWrapper<any> = data[key] or {
-                    value = if
-                                type(templateValue) == "table"
-                                and (not templateWrapper or templateWrapper.__PDS_OPTIONAL_TYPE ~= "any")
+                    value = if type(templateValue) == "table" and not templateWrapper
                             then {}
                             elseif type(templateValue) == "table"
                             then deepCopy(templateValue)
@@ -252,7 +248,7 @@ local function reconcile(data : {[any] : any}, template : {[any] : any}, skipInd
                     dataWrapper.__PDS_OPTIONAL_TYPE = templateWrapper.__PDS_OPTIONAL_TYPE
                 end
 
-                if type(templateValue) == "table" and type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+                if type(templateValue) == "table" and type(dataWrapper.value) == "table" then
                     reconcile(dataWrapper.value :: {[any] : any}, templateValue, nil, dontWrap)
                 end
 
@@ -291,7 +287,7 @@ local function wrapPlayerDataFields(data : {[any] : any}, template : {[any] : an
 
         data[key] = dataWrapper
 
-        if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+        if type(dataWrapper.value) == "table" then
             wrapPlayerDataFields(dataWrapper.value, templateWrapperValue)
         end
     end
@@ -340,7 +336,7 @@ local function getDataHandlerFromPath(start : handler.classType, path : {any}) :
 end
 
 module.optional = function<T>(
-    typeName : T & ("number" | "string" | "boolean" | "table" | "any")
+    typeName : T & ("number" | "string" | "boolean" | "table")
 ) : util.rawDataWrapper<nil, T>
     return {
         value = nil,

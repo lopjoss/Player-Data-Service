@@ -29,7 +29,7 @@ export type function unwrap(type : type) : type
 
         value = components and components[1] or value
 
-        if recursive and value:is("table") and (not optionalType or optionalType and optionalType:value() ~= "any") then
+        if recursive and value:is("table") then
             value = unwrap(value)
         end
 
@@ -56,7 +56,7 @@ module.unwrap = function<T>(rawDataWrapper : {[any] : any}) : unwrap<T>
     local unwrapped : any = {}
 
     for key, dataWrapper in pairs(rawDataWrapper.__PDS_ID and rawDataWrapper.value or rawDataWrapper) do
-        if type(dataWrapper.value) == "table" and dataWrapper.__PDS_OPTIONAL_TYPE ~= "any" then
+        if type(dataWrapper.value) == "table" then
             unwrapped[key] = module.unwrap<<{}>>(dataWrapper)
         else
             unwrapped[key] = dataWrapper.value
