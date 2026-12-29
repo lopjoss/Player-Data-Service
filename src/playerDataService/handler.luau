@@ -458,9 +458,9 @@ module.new = function<T, U, V, W, X>(
                         end
 
                         if action == "TableInsert" then
-                            self:InsertInArray(value, key)
+                            self:InsertInArray(value, key, true)
                         elseif action == "TableRemove" then
-                            self:RemoveFromArray(key)
+                            self:RemoveFromArray(key, true)
                         elseif action == "Set" then
                             if #path + 1 == #onChangedPath then
                                 key = onChangedPath[#onChangedPath]
@@ -556,6 +556,8 @@ module.SetValue = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value
 
     if replicaContext.type == "server" then
         replicaContext.replica:Set(path, value, true)
+    else
+        self._rawDataWrapper.value = value
     end
 
     if self._writeLeaderboard then
@@ -726,6 +728,8 @@ module.ReplaceAll = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, val
 
             if self._replicaContext.type == "server" then
                 self._replicaContext.replica:Set(path, rawData, nil, true)
+            else
+                self._rawDataWrapper.value = rawData :: T
             end
 
             if self._onEntryRemovedSignal then
@@ -772,6 +776,10 @@ module.SetInDict = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, key 
         table.insert(path, key)
 
         replicaContext.replica:Set(path, rawDataWrapper, nil, true)
+    else
+        local rawDataTable = self._rawDataWrapper.value :: {[V] : util.rawDataWrapper<X>}
+
+        rawDataTable[key] = rawDataWrapper
     end
 
     if previousValue ~= nil then
@@ -798,6 +806,12 @@ module.DeleteFromDict = function<T, U, V, W, X>(self : classType<T, U, V, W, X>,
             table.insert(path, key)
 
             replicaContext.replica:Set(path, nil, nil, true)
+        else
+            local rawDataTable = self._rawDataWrapper.value :: {[V] : util.rawDataWrapper<X>}
+
+            if rawDataTable[key] ~= nil then
+                rawDataTable[key] = nil
+            end
         end
 
         table_[key] = nil
@@ -843,7 +857,7 @@ module._UpdateKeys = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, st
     end
 end
 
-module.InsertInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : X, position : number?) : W
+module.InsertInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : X, position : number?, _fromReplica : boolean?) : W
     local path, replicaContext = self:_SolvePath()
     local table_ : {W} = self._value
 
@@ -856,6 +870,10 @@ module.InsertInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, 
     
     if replicaContext.type == "server" then
         replicaContext.replica:TableInsert(path, rawDataWrapper, position)
+    elseif not _fromReplica then
+        local rawDataTable = self._rawDataWrapper.value :: {util.rawDataWrapper<X>}
+
+        table.insert(rawDataTable, position, rawDataWrapper)
     end
     
     self:_UpdateKeys(position + 1)
@@ -867,7 +885,7 @@ module.InsertInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, 
     return handler
 end
 
-module.RemoveFromArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, position : number?) : W?
+module.RemoveFromArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, position : number?, _fromReplica : boolean?) : W?
     local table_ : {W} = self._value
 
     if #table_ > 0 then
@@ -881,6 +899,10 @@ module.RemoveFromArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>
 
         if replicaContext.type == "server" then
             replicaContext.replica:TableRemove(path, position)
+        elseif not _fromReplica then
+            local rawDataTable = self._rawDataWrapper.value :: {util.rawDataWrapper<X>}
+
+            table.remove(rawDataTable, position)
         end
         
         if removed ~= nil then        
@@ -952,6 +974,8 @@ module.SetTable = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value
 
         if self._replicaContext.type == "server" then
             self._replicaContext.replica:Set(path, rawData)
+        else
+            self._rawDataWrapper.value = rawData :: T
         end
 
         if self._onOptionalTableChangedSignal then
