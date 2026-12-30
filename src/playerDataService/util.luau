@@ -59,6 +59,28 @@ export type function unwrap(type : type) : type
     return write
 end
 
+local function deepCopy<T>(value : T) : T
+    if type(value) == "buffer" then
+        local copy = buffer.create(buffer.len(value))
+        
+        buffer.copy(copy, 0, value)
+
+        return copy :: T
+    elseif type(value) == "table" then
+        local copy : {[any] : any} = {}
+
+        for key, child in pairs(value) do
+            copy[key] = deepCopy(child)
+        end
+
+        return copy :: T
+    end
+
+    return value :: T
+end
+
+module.deepCopy = deepCopy
+
 module.unwrap = function<T>(rawDataWrapper : rawDataWrapper<{[any] : any}>) : unwrap<T>
     local unwrapped : any = {}
 
@@ -66,7 +88,7 @@ module.unwrap = function<T>(rawDataWrapper : rawDataWrapper<{[any] : any}>) : un
         if type(rawDataWrapper.value) == "table" and not rawDataWrapper.__PDS_IS_COMPOSITE then
             unwrapped[key] = module.unwrap<<{}>>(rawDataWrapper)
         else
-            unwrapped[key] = rawDataWrapper.value
+            unwrapped[key] = deepCopy(rawDataWrapper.value)
         end
     end
 

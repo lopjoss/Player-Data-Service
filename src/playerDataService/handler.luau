@@ -7,7 +7,7 @@ local replica = require("../Replica")
 local orderedDataStores : {[string] : OrderedDataStore} = {}
 local onLeaderboardsSync : {() -> ()} = {}
 
-type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : any) -> (U, util.rawDataWrapper<V>)
+type transformPlayerDataField<T, U, V> = (value : V, key : T, parent : any, fromReplica : boolean?) -> (U, util.rawDataWrapper<V>)
 
 type leaderboardEntry = {
     userId : number,
@@ -445,7 +445,7 @@ module.new = function<T, U, V, W, X>(
     
             self._genericReplicaConnection = replicaContext.replica:OnSet(path, function(value, _, isGenericSetOp : boolean?)
                 if isGenericSetOp then
-                    self:SetValue(value)
+                    self:SetValue(value, true)
                 end
             end)
             self._tableReplicaConnection = replicaContext.replica:OnChange(function(action, onChangedPath, value, key, isGenericSetOp : boolean?, isTableSetOp : boolean?)
@@ -466,12 +466,12 @@ module.new = function<T, U, V, W, X>(
                                 key = onChangedPath[#onChangedPath]
 
                                 if value ~= nil then
-                                    self:SetInDict(key, value)
+                                    self:SetInDict(key, value, true)
                                 else
                                     self:DeleteFromDict(key)
                                 end
                             else
-                                self:ReplaceAll(value)
+                                self:ReplaceAll(value, true)
                             end
                         end
                     end
@@ -482,7 +482,7 @@ module.new = function<T, U, V, W, X>(
                         end
                     end
 
-                    self:SetTable(value)
+                    self:SetTable(value, true)
                 end
             end)
         end
@@ -548,9 +548,13 @@ module._Destroy = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, dontD
     end
 end
 
-module.SetValue = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : T)
+module.SetValue = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : T, _fromReplica : boolean?)
     local path, replicaContext = self:_SolvePath()
     local previousValue = self._value
+
+    if not _fromReplica then
+        value = util.deepCopy(value)
+    end
 
     self._value = value
 
@@ -565,7 +569,7 @@ module.SetValue = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value
     end
 
     if self._onGenericChangedSignal then
-        self._onGenericChangedSignal:Fire(self._value, previousValue)
+        self._onGenericChangedSignal:Fire(util.deepCopy(value), util.deepCopy(previousValue))
     end
 end
 
@@ -582,7 +586,7 @@ module.OnValueChanged = function<T, U, V, W, X>(self : classType<T, U, V, W, X>)
 end
 
 module.GetRawValue = function<T, U, V, W, X>(self : classType<T, U, V, W, X>) : T
-    return self._value
+    return util.deepCopy(self._value)
 end
 
 module.GetLeaderboardAsync = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, size : number?) : {leaderboardEntry}
@@ -704,7 +708,7 @@ module.Iterate = function<T, U, V, W, X>(self : classType<T, U, V, W, X>) : () -
     end
 end
 
-module.ReplaceAll = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : {[V] : X}?) : classType<T, U, V, W, X>
+module.ReplaceAll = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : {[V] : X}?, _fromReplica : boolean?) : classType<T, U, V, W, X>
     if self._replicaContext then
         if value then
             local removed : {[V] : W} = {}
@@ -723,7 +727,7 @@ module.ReplaceAll = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, val
             local rawData : {[V] : util.rawDataWrapper<X>} = {}
 
             for key, value in pairs(value) do
-                local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self)
+                local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self, _fromReplica)
     
                 handlers[key] = handler
                 rawData[key] = rawDataWrapper
@@ -764,7 +768,7 @@ end
 
 -- dictionary module
 
-module.SetInDict = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, key : V, value : X) : W
+module.SetInDict = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, key : V, value : X, _fromReplica : boolean?) : W
     local table_ : {[V] : classType} = self._value
     local previousValue = table_[key]
     
@@ -773,7 +777,7 @@ module.SetInDict = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, key 
     end
     
     local path, replicaContext = self:_SolvePath()
-    local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self)
+    local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self, _fromReplica)
 
     table_[key] = handler
 
@@ -870,7 +874,7 @@ module.InsertInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, 
     position = position and (if position > #table_ then #table_ + 1
         elseif position <= 0 then 1 else position) or #table_ + 1
     
-    local handler, rawDataWrapper = self._transformPlayerDataField(value, position :: V, self)
+    local handler, rawDataWrapper = self._transformPlayerDataField(value, position :: V, self, _fromReplica)
     table.insert(table_, position, handler)
     
     if replicaContext.type == "server" then
@@ -931,11 +935,21 @@ module.FindInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, ne
     local index = table.find(table_, needle, init)
 
     if not index then
+        local rawTable = self._rawDataWrapper.value :: {util.rawDataWrapper<X>}
+        local id = type(needle) == "table" and (needle :: util.rawDataWrapper<X>).__PDS_ID or nil
+        local bytes = type(needle) == "buffer" and buffer.tostring(needle :: buffer)
+
         for i = init or 1, #table_ do
-            local rawTable = self._rawDataWrapper.value :: {util.rawDataWrapper<X>}
             local rawDataWrapper = rawTable[i]
-            
-            if rawDataWrapper == needle or rawDataWrapper.value == needle then
+            local value = rawDataWrapper.value
+
+            if value == needle or rawDataWrapper.__PDS_ID == id
+                or (
+                    bytes and type(value) == "buffer"
+                    and buffer.len(value :: buffer) == #bytes
+                    and buffer.tostring(value :: buffer) == bytes
+                )
+            then
                 index = i
     
                 break
@@ -946,7 +960,7 @@ module.FindInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, ne
     return index
 end
 
-module.SetTable = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : T?) : classType<T, U, V, W, X>
+module.SetTable = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value : T?, _fromReplica : boolean?) : classType<T, U, V, W, X>
     if self._replicaContext then
         local removed : {[any] : any} = {}
         local table_ : {[any] : classType}? = self._value
@@ -966,7 +980,7 @@ module.SetTable = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, value
             local handlers : {[any] : any} = {}
 
             for key, value in pairs(value :: {[any] : any}) do
-                local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self)
+                local handler, rawDataWrapper = self._transformPlayerDataField(value, key, self, _fromReplica)
     
                 handlers[key] = handler
                 rawData[key] = rawDataWrapper

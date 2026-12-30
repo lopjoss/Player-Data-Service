@@ -191,13 +191,29 @@ local function transformPlayerDataField(
     key : any,
     replicaContext : util.replicaContext,
     playerDataWrapper : playerDataWrapper<any>?,
-    parent : handler.classType?
+    parent : handler.classType?,
+    fromReplica : boolean?,
+    fromLoad : boolean?
 ) : (handler.classType, util.rawDataWrapper<any>)
-    local rawDataWrapper : util.rawDataWrapper<any> = type(value) == "table" and value.__PDS_ID and value or {
-        value = type(value) == "table" and table.clone(value) or value,
-        __PDS_ID = HttpService:GenerateGUID(false),
-    }
+    local rawDataWrapper : util.rawDataWrapper<any> = 
+        if type(value) == "table" and value.__PDS_ID then
+            not fromReplica and table.clone(value) or value
+        else
+            {
+                value = type(value) == "table" and table.clone(value) or value,
+                __PDS_ID = HttpService:GenerateGUID(false),
+            }
     local isTable = typeof(rawDataWrapper.value) == "table" and not rawDataWrapper.__PDS_IS_COMPOSITE
+
+    if not fromReplica then
+        if not fromLoad then
+            rawDataWrapper.__PDS_ID = HttpService:GenerateGUID(false)
+        end
+
+        if rawDataWrapper.__PDS_IS_COMPOSITE or type(rawDataWrapper.value) == "buffer" then
+            rawDataWrapper.value = util.deepCopy(rawDataWrapper.value)
+        end
+    end
 
     local fieldHandler = handler.new(
         isTable and {} or rawDataWrapper.value,
@@ -205,15 +221,15 @@ local function transformPlayerDataField(
         key,
         parent,
         rawDataWrapper,
-        function(value : any, key : any, parent : any)
-            return transformPlayerDataField(value, key, replicaContext, playerDataWrapper, parent)
+        function(value : any, key : any, parent : any, fromReplica : boolean?)
+            return transformPlayerDataField(value, key, replicaContext, playerDataWrapper, parent, fromReplica)
         end,
         playerDataWrapper and playerDataWrapper.failedLDDeletions
     )
 
     if isTable then
         for key, value in pairs(rawDataWrapper.value) do
-            local handler, rawDataWrapperChild = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, fieldHandler)
+            local handler, rawDataWrapperChild = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, fieldHandler, fromReplica, fromLoad)
 
             fieldHandler._value[key] = handler
             rawDataWrapper.value[key] = rawDataWrapperChild
@@ -229,26 +245,10 @@ local function transformPlayerData<T>(data : T, replicaContext : util.replicaCon
     local result = {}
 
     for key, value in pairs(data) do
-        result[key] = transformPlayerDataField(value, key, replicaContext, playerDataWrapper)
+        result[key], data[key] = transformPlayerDataField(value, key, replicaContext, playerDataWrapper, nil, false, true)
     end
 
     return result :: transformPlayerDataUDTF<T>
-end
-
-local function deepCopy<T>(data : T) : T
-    assert(type(data) == "table", "expected a table type")
-
-    local result : {[any] : any} = {}
-
-    for key, value in pairs(data) do
-        if type(value) == "table" then
-            result[key] = deepCopy(value)
-        else
-            result[key] = value
-        end
-    end
-
-    return result :: T
 end
 
 local function reconcilePlayerData(data : {[any] : any}, template : {[any] : any}, write : boolean) : {[any] : any}
@@ -257,10 +257,8 @@ local function reconcilePlayerData(data : {[any] : any}, template : {[any] : any
         local templateValue = if templateWrapper then templateWrapper.value else value
         local dataWrapper : rawDataWrapper<any>? = data[key] or if write then {
             value = if type(templateValue) == "table" and not templateWrapper
-                    then {}
-                    elseif type(templateValue) == "table"
-                    then deepCopy(templateValue)
-                    else templateValue,
+                then {}
+                else templateValue, 
             __PDS_ID = HttpService:GenerateGUID(false),
             __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil,
             __PDS_IS_COMPOSITE = templateWrapper and templateWrapper.__PDS_IS_COMPOSITE or nil,
@@ -311,7 +309,6 @@ local function wrapPlayerData(data : {[any] : any}, template : {[any] : any}?) :
             local newWrapper : util.rawDataWrapper<any> = {
                 value = value,
                 __PDS_ID = HttpService:GenerateGUID(false),
-                __PDS_OPTIONAL_TYPE = templateWrapper and templateWrapper.__PDS_OPTIONAL_TYPE or nil,
             }
 
             dataWrapper = newWrapper
@@ -725,7 +722,7 @@ module.init = function<T>(
                 end)
     
                 if success and profile then
-                    return util.unwrap(deepCopy(profile.Data.data))
+                    return util.unwrap(profile.Data.data)
                 else
                     error(`Failed to get offline data from user ID {userId}: {profile or "No player found with given ID"}`)
                 end
