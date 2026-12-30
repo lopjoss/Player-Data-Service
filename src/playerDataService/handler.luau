@@ -935,7 +935,7 @@ module.FindInArray = function<T, U, V, W, X>(self : classType<T, U, V, W, X>, ne
             local rawTable = self._rawDataWrapper.value :: {util.rawDataWrapper<X>}
             local rawDataWrapper = rawTable[i]
             
-            if rawDataWrapper.value == needle then
+            if rawDataWrapper == needle or rawDataWrapper.value == needle then
                 index = i
     
                 break
