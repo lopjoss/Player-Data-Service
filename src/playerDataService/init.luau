@@ -54,6 +54,8 @@ type function transformPlayerDataFieldUDTF(type : type) : type
             return genericClassType(optionalType and types.optional(types.string) or types.string)
         elseif type:is("boolean") or optionalType and optionalType:value() == "boolean" then
             return booleanClassType(optionalType and types.optional(types.boolean) or types.boolean)
+        elseif type:is("buffer") or optionalType and optionalType:value() == "buffer" then
+            return genericClassType(optionalType and types.optional(types.buffer) or types.buffer)
         elseif type:is("table") then
             local indexer = type:readindexer()
 
@@ -382,7 +384,7 @@ module.composite = function<T>(rawDataValue : T) : util.rawDataWrapper<T, string
 end
 
 module.optional = function<T>(
-    typeName : T & ("number" | "string" | "boolean" | "table")
+    typeName : T & ("number" | "string" | "boolean" | "table" | "buffer")
 ) : util.rawDataWrapper<nil, T>
     return {
         value = nil,
