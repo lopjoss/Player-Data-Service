@@ -15,6 +15,8 @@ type Schema = pds.processSchema<{
     music: boolean,
     inventory: {[string]: {amount: number}},
     missions: {string},
+    reward: number | { item: string },
+    exploredTiles: buffer,
     lastClaim: number?,
     newPlayer : boolean?,
 }>
@@ -24,8 +26,10 @@ local template: Schema = {
     music = true,
     inventory = {},
     missions = {},
-    lastClaim = pds.emptyOptional("number"),
-    newPlayer = pds.optional(true),
+    reward = pds.composite({ item = "Sword" }),
+    exploredTiles = buffer.create(32),
+    lastClaim = pds.optional("number"),
+    newPlayer = true,
 }
 
 return pds.init<<Schema>>(template, {
@@ -58,7 +62,7 @@ To receive player data changes, require the same module in a local script and ge
 local pds = require(game.ReplicatedStorage.PlayerDataService).client
 local data = pds.getPlayerDataAsync()
 
-data.coins:OnChanged():Connect(function(newValue, oldValue)
+data.coins:OnValueChanged():Connect(function(newValue, oldValue)
     print(`Received {newValue - oldValue} coins`)
 end)
 ```
@@ -69,7 +73,8 @@ This library is quite complex for Luau's type checker, so to avoid error types I
 
 ```json
 "luau-lsp.fflags.override": {
-    "LuauTarjanChildLimit": "100000"
+    "LuauTarjanChildLimit": "200000",
+    "LuauTypeInferIterationLimit": "200000"
 }
 ```
 
@@ -94,6 +99,10 @@ The `configs` table supports these options.
 | `leaderboardsSyncInterval` | `60` | Seconds between leaderboard refreshes |
 | `maxLeaderboardEntries` | `100` | Maximum number of entries per leaderboard |
 
+### **⚠️ WARNING ⚠️**
+
+Reconciliation restores missing template entries, including array and dictionary entries. Use empty tables as defaults for collections whose entries can be removed.
+
 Returns a table with the `client` and `server` APIs. Each API is only available in its matching environment; the other is `nil`.
 
 </details>
@@ -102,17 +111,15 @@ Returns a table with the `client` and `server` APIs. Each API is only available 
 <summary><code>processSchema&lt;T&gt;: type</code></summary>
 
 
-A type function that prepares your schema for optional fields and leaderboards. Use this to define the type of your player data template given to `.init` if it contains either.
+A type function that prepares your schema for optional fields, leaderboards, unions and intersections. Use this to define the type of your player data template given to `.init` if it contains any of these.
 
 </details>
 
 <details>
-<summary><code>optional(value): rawDataWrapper&lt;T&gt;</code></summary>
+<summary><code>optional(typeName): rawDataWrapper&lt;nil&gt;</code></summary>
 
 
-Returns an optional-field wrapper containing `value`. Use this in your player data template, or when adding a value to a table, when a value must be optional without being `nil` by default. If you want your value to default to `nil`, see `.emptyOptional`.
-
-For example if you have a numeric optional field called `rank`:
+Use `optional(typeName)` when a field or table entry should be `nil` by default. Accepts `"number"`, `"string"`, `"boolean"`, `"table"`, or `"buffer"`.
 
 ```luau
 local pds = require(game.ReplicatedStorage.Libs.PlayerDataService.Main)
@@ -120,29 +127,27 @@ local pds = require(game.ReplicatedStorage.Libs.PlayerDataService.Main)
 type Schema = pds.processSchema<{ rank: number? }>
 
 local template: Schema = {
-    rank = pds.optional(1)
+    rank = pds.optional("number")
 }
 ```
 
-You can make it default to 1 like this. Assigning solely just `1` to it is invalid.
+To give `rank` a non-nil default, assign the value directly, e.g. `rank = 1`.
 
 </details>
 
 <details>
-<summary><code>emptyOptional(typeName): rawDataWrapper&lt;nil&gt;</code></summary>
+<summary><code>composite(value): rawDataWrapper&lt;T&gt;</code></summary>
 
 
-Returns an optional-field wrapper containing `nil`. Accepts `"number"`, `"string"`, `"boolean"`, `"table"`, or `"any"`. Use this instead of `.optional(nil)`. This function is used in the same context as `.optional`, but instead for optional values where you'd want it to default to `nil`.
-
-For example if you want a numeric optional field `rank` default to `nil`:
+Use `composite(value)` for a union or intersection in the template or when adding an entry.
 
 ```luau
 local pds = require(game.ReplicatedStorage.Libs.PlayerDataService.Main)
 
-type Schema = pds.processSchema<{ rank: number? }>
+type Schema = pds.processSchema<{ reward: number | { item: string } }>
 
 local template: Schema = {
-    rank = pds.emptyOptional("number")
+    reward = pds.composite({ item = "Sword" })
 }
 ```
 
@@ -186,6 +191,14 @@ Waits for the player's data and returns its handlers. Raises an error if loading
 </details>
 
 <details>
+<summary><code>getOfflineDataAsync(userId: number): RawPlayerData</code></summary>
+
+
+Returns a copy of the player's data without handlers. Raises an error if the profile is missing or the read fails.
+
+</details>
+
+<details>
 <summary><code>createScheduler(handler, delaySeconds): (Handler, string)</code></summary>
 
 
@@ -219,10 +232,10 @@ Calls `callback()` after the server refreshes the leaderboards.
 </details>
 
 <details>
-<summary><code>optional(value): rawDataWrapper&lt;T&gt;</code> / <code>emptyOptional(typeName): rawDataWrapper&lt;nil&gt;</code></summary>
+<summary><code>optional(typeName): OptionalWrapper</code> / <code>composite(value): CompositeWrapper</code></summary>
 
 
-The same wrapper helpers as the Service API, available without requiring the library module again.
+The same wrapper helpers as the Service API.
 
 </details>
 
@@ -249,7 +262,7 @@ Calls `callback()` when the client receives a leaderboard refresh.
 </details>
 
 <details>
-<summary><code>optional(value): rawDataWrapper&lt;T&gt;</code> / <code>emptyOptional(typeName): rawDataWrapper&lt;nil&gt;</code></summary>
+<summary><code>optional(typeName): OptionalWrapper</code> / <code>composite(value): CompositeWrapper</code></summary>
 
 
 The same wrapper helpers as the Service API.
@@ -262,19 +275,19 @@ The same wrapper helpers as the Service API.
 #### Values
 
 <div><strong>Shared</strong></div>
-<details><summary><code>GetRawValue(): T</code></summary>
+<details><summary><code>GetRawValue(): RawValue</code></summary>
 
-Returns the current value.
+Returns the current value. Tables and buffers are returned as copies.
 
 </details>
-<details><summary><code>Set(value)</code></summary>
+<details><summary><code>SetValue(value)</code></summary>
 
 Replaces the current value.
 
 </details>
-<details><summary><code>OnChanged(): Signal&lt;T, T&gt;</code></summary>
+<details><summary><code>OnValueChanged(): Signal&lt;NewValue, PreviousValue&gt;</code></summary>
 
-Returns a signal. Callbacks connected to it receive `(newValue, previousValue)`.
+Returns a signal that fires whenever the field's value is set. Callbacks receive `(newValue, previousValue)`.
 
 </details>
 
@@ -286,12 +299,12 @@ Adds or subtracts `amount` from the current value.
 </details>
 <details><summary><code>GetLeaderboardAsync(size: number?): {leaderboardEntry}</code></summary>
 
-Returns the top `size` entries as an array indexed by rank, or all entries if `size` is omitted. Each entry has numeric `userId`, `rank`, and `points` fields. Yields if the first sync is still pending.
+Returns the top `size` entries as an array indexed by rank, or all cached entries up to `maxLeaderboardEntries` if `size` is omitted. Each entry has numeric `userId`, `rank`, and `points` fields. Yields if the first sync is still pending.
 
 </details>
 <details><summary><code>GetLeaderboardRankAsync(): number?</code></summary>
 
-Returns the player's rank in the configured leaderboard, or `nil` if they have no entry. Yields if the first sync is still pending.
+Returns the player's rank in the configured leaderboard, or `nil` if they have no entry within `maxLeaderboardEntries`. Yields if the first sync is still pending.
 
 </details>
 
@@ -305,12 +318,12 @@ Sets the value to `not currentValue`. For an empty optional boolean, this sets t
 #### Tables
 
 <div><strong>Shared</strong></div>
-<details><summary><code>Get(key): Handler</code></summary>
+<details><summary><code>GetEntry(key): Handler?</code></summary>
 
-Returns the handler at the given key or index, or `nil` if there is no entry.
+Returns the handler at an array index or dictionary key, or `nil` if there is no entry.
 
 </details>
-<details><summary><code>Iterate(): () -&gt; (K?, Handler)</code></summary>
+<details><summary><code>Iterate(): () -&gt; (Key?, Handler)</code></summary>
 
 Returns an iterator that yields `(key, handler)` for each entry.
 
@@ -321,64 +334,64 @@ end
 ```
 
 </details>
-<details><summary><code>GetRawValue(): {[T]: V}</code></summary>
+<details><summary><code>GetRawTable(): RawTable</code></summary>
 
-Returns a plain table of the table's values.
+Returns a copy of the table with raw values.
 
 </details>
-<details><summary><code>SetSelf(values): TableHandler</code></summary>
+<details><summary><code>ReplaceAll(values): TableHandler</code></summary>
 
 Replaces all entries and returns the table handler. The replacement creates new entry handlers, including for keys already in the table.
 
 </details>
-<details><summary><code>OnAdded(): Signal&lt;Handler, T&gt;</code> / <code>OnRemoved(): Signal&lt;Handler, T&gt;</code></summary>
+<details><summary><code>OnEntryAdded(): Signal&lt;Handler, Key&gt;</code> / <code>OnEntryRemoved(): Signal&lt;Handler, Key&gt;</code></summary>
 
-Returns the signal for additions or removals. Each callback receives `(handler, key)`.
+Returns a signal that fires when an entry is added or removed, respectively. Callbacks receive `(handler, key)`.
 
 </details>
 
 <div><strong>Dictionary</strong></div>
-<details><summary><code>Set(key, value): Handler</code></summary>
+<details><summary><code>SetInDict(key, value): Handler</code></summary>
 
 Adds or replaces the entry and returns the new handler.
 
 </details>
-<details><summary><code>Delete(key): Handler?</code></summary>
+<details><summary><code>DeleteFromDict(key): Handler?</code></summary>
 
 Removes the entry and returns its former handler, or `nil` if there was no entry.
 
 </details>
 
 <div><strong>Array</strong></div>
-<details><summary><code>Insert(value, position?): Handler</code></summary>
+<details><summary><code>InsertInArray(value, position?): Handler</code></summary>
 
 Inserts the value and returns its new handler. Omit the position to append. A supplied position is clamped between 1 and the array length plus 1.
 
 </details>
-<details><summary><code>Remove(position?): Handler?</code></summary>
+<details><summary><code>RemoveFromArray(position?): Handler?</code></summary>
 
 Removes the entry and returns its former handler, or `nil` if the array is empty. Omit the position to remove the last entry. A supplied position is clamped between 1 and the array length.
 
 </details>
-<details><summary><code>Find(handler | value, init?): number?</code></summary>
+<details><summary><code>FindInArray(handler | rawValue, init?): number?</code></summary>
 
-Returns the first matching index, or `nil` if no match is found. For non-table entries, pass the raw value or its handler. For table entries, pass the entry's handler. Use `init` to start the search at a specific index.
+Returns the first matching index, or `nil` if no match is found. Pass the entry's handler, a raw non-table value, or the original wrapper. Buffers match by content. Use `init` to start the search at a specific index.
 
 </details>
 
 <div><strong>Optional table</strong></div>
-<details><summary><code>Get(): TableHandler?</code></summary>
+<details><summary><code>GetTable(): TableHandler?</code></summary>
 
-Returns the inner table handler, or `nil` if the field is empty.
-
-</details>
-<details><summary><code>Set(table | nil): OptionalTableHandler</code></summary>
-
-Replaces the inner table or clears it when given `nil`. Returns the outer optional table handler.
+Returns the table handler, or `nil` if the field is empty.
 
 </details>
-<details><summary><code>OnChanged(): Signal&lt;TableHandler?&gt;</code></summary>
+<details><summary><code>SetTable(table?): OptionalTableHandler</code></summary>
 
-Returns a signal that passes the new inner handler or `nil` when the table is replaced or cleared. Subscribe to child handlers for changes within the table.
+Replaces the table or clears it when given `nil`. Returns the optional table handler.
+
+</details>
+<details><summary><code>OnTableChanged(): Signal&lt;TableHandler?&gt;</code></summary>
+
+Returns a signal that passes the table handler or `nil` when the table is replaced or cleared.
 
 </details>
